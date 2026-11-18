@@ -61,6 +61,20 @@ const MIGRATIONS = [
      key TEXT PRIMARY KEY,
      value TEXT NOT NULL
    ) STRICT;`,
+  `CREATE TABLE anomaly (
+     id TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     subject TEXT NOT NULL,
+     severity TEXT NOT NULL,
+     summary TEXT NOT NULL,
+     detail TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     last_seen_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     dismissed INTEGER NOT NULL DEFAULT 0
+   ) STRICT;
+   CREATE INDEX idx_anomaly_subject ON anomaly (kind, subject, started_at);
+   CREATE INDEX idx_anomaly_started ON anomaly (started_at);`,
 ];
 
 /** Events kept forever so that old conversations still show their answers. */

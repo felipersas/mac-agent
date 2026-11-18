@@ -23,6 +23,7 @@ import { AGENT_VERSION } from "./version.ts";
  */
 
 const INIT_TIMEOUT_MS = 10_000;
+const TICK_INTERVAL_MS = 60_000;
 
 /** Provider API keys, by provider id. Never written anywhere. */
 const secrets = new Map<string, string>();
@@ -77,6 +78,9 @@ async function start(init: InitMessage): Promise<void> {
     setInterval(() => send({ type: "heartbeat" }), HEARTBEAT_INTERVAL_MS).unref();
     log(`listening on 127.0.0.1:${info.port}`);
     logger.info("sidecar ready", { port: info.port, version: AGENT_VERSION });
+    // Detection starts once the collector has had time to record something.
+    setTimeout(agent.tick, 15_000).unref();
+    setInterval(agent.tick, TICK_INTERVAL_MS).unref();
   });
 }
 

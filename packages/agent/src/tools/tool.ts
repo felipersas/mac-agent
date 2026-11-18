@@ -1,12 +1,14 @@
 import type { ChartSpec } from "@mac-agent/shared";
 import { z } from "zod";
 import { type ResolvedRange, resolveTimeRange } from "../domain/time-range.ts";
-import type { ClockPort, MetricsPort } from "../ports/index.ts";
+import type { AnomalyStorePort, ClockPort, MetricsPort } from "../ports/index.ts";
 
 /** What tools can reach. Read-only by construction: no port here can write. */
 export interface ToolContext {
   readonly metrics: MetricsPort;
   readonly clock: ClockPort;
+  /** Detected anomalies; absent where detection is not running (some tests). */
+  readonly anomalies?: Pick<AnomalyStorePort, "list">;
   /** Id for the next chart of this run. */
   readonly nextChartId: () => string;
 }

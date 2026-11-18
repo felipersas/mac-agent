@@ -1,8 +1,10 @@
 import type { ProviderStatus } from "@mac-agent/shared";
 import { unusableReason } from "./adapters/langchain-model.ts";
 import type { SqlDriver } from "./adapters/sql/driver.ts";
+import { createSqliteAnomalyStore } from "./adapters/sqlite-anomaly-store.ts";
 import { SqliteCheckpointer } from "./adapters/sqlite-checkpointer.ts";
 import { createSqliteRunStore } from "./adapters/sqlite-run-store.ts";
+import { createAnomalyMonitor } from "./domain/anomalies/monitor.ts";
 import { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
 import type { MachineIdentity } from "./domain/metrics.ts";
 import { createChatGraph } from "./graphs/chat/graph.ts";
@@ -50,10 +52,18 @@ export function createAgent(deps: AgentDeps): AgentServices {
     limits: deps.limits ?? DEFAULT_BUDGET,
     checkpointer,
   });
+  const anomalies = createSqliteAnomalyStore(deps.db);
+  const monitor = createAnomalyMonitor({
+    metrics: deps.metrics,
+    store: anomalies,
+    clock: deps.clock,
+    logger: deps.logger,
+  });
   const runs = createRunManager({
     graph,
     store,
     metrics: deps.metrics,
+    anomalies,
     clock: deps.clock,
     identity: deps.identity,
     logger: deps.logger,
@@ -62,6 +72,10 @@ export function createAgent(deps: AgentDeps): AgentServices {
   return {
     store,
     runs,
+    anomalies,
+    tick: () => {
+      monitor.tick();
+    },
     clock: deps.clock,
     providerStatus(): ProviderStatus {
       const settings = store.getProviderSettings();

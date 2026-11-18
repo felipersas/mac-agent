@@ -136,18 +136,18 @@ describe("generator", () => {
 
   it("memory pressure is high only inside its window", () => {
     const metrics = metricsFor([
-      { type: "memory_pressure", start: "day3 15:00", duration: "1h", level: 3 },
+      { type: "memory_pressure", start: "day3 15:00", duration: "1h", level: 2 },
     ]);
     const inside = metrics.series(
       { kind: "system", metric: "memPressure" },
       window("day3 15:00", "1h"),
     );
-    expect(inside.points.every((point) => point.avg === 3)).toBe(true);
+    expect(inside.points.every((point) => point.avg === 2)).toBe(true);
     const outside = metrics.series(
       { kind: "system", metric: "memPressure" },
       window("day3 10:00", "1h"),
     );
-    expect(outside.points.every((point) => point.avg === 1)).toBe(true);
+    expect(outside.points.every((point) => point.avg === 0)).toBe(true);
   });
 
   it("a heavy-but-expected distractor is present all along", () => {

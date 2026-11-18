@@ -18,6 +18,7 @@ export {
   ScriptedChatModel,
   type ScriptStep,
 } from "./adapters/fakes/scripted-model.ts";
+export { type Candidate, detectAnomalies } from "./domain/anomalies/detectors.ts";
 export { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
 export type { DiskUsage, Gap, LoginItem, MachineIdentity } from "./domain/metrics.ts";
 export { createRedactor } from "./domain/redaction.ts";

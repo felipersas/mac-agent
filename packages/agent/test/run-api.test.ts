@@ -337,3 +337,66 @@ describe("threads, usage and settings", () => {
     });
   });
 });
+
+describe("anomalies", () => {
+  it("detects without a model, lists, dismisses and mutes", async () => {
+    const { api, agent } = await startApi([]);
+    expect((await api<unknown[]>("GET", "/anomalies")).data).toEqual([]);
+    // The scenario's history is healthy right now; open one by hand through the store.
+    agent.anomalies.reconcile(
+      [
+        {
+          kind: "sustainedCpu",
+          subject: "rustc",
+          severity: "warning",
+          summary: "rustc is busy",
+          detail: { averagePct: 250 },
+        },
+      ],
+      SCENARIO.now,
+    );
+    agent.tick();
+    const closed = await api<{ id: string; endedAt: number | null }[]>("GET", "/anomalies");
+    // The detectors ran on the tick and found the condition gone.
+    expect(closed.data).toHaveLength(1);
+    expect(closed.data[0]?.endedAt).toBe(SCENARIO.now);
+    expect((await api<unknown[]>("GET", "/anomalies?open=1")).data).toEqual([]);
+
+    const id = closed.data[0]?.id ?? "";
+    expect((await api<{ subject: string }>("GET", `/anomalies/${id}`)).data.subject).toBe("rustc");
+    expect((await api("POST", `/anomalies/${id}/dismiss`)).status).toBe(204);
+    expect((await api<unknown[]>("GET", "/anomalies")).data).toEqual([]);
+    expect((await api<unknown[]>("GET", "/anomalies?dismissed=1")).data).toHaveLength(1);
+    expect((await api("POST", "/anomalies/nope/dismiss")).status).toBe(404);
+
+    const muted = await api<{ kinds: string[] }>("PUT", "/anomalies/muted", {
+      kinds: ["newLoginItem"],
+    });
+    expect(muted.data.kinds).toEqual(["newLoginItem"]);
+    expect((await api("PUT", "/anomalies/muted", { kinds: ["nonsense"] })).status).toBe(400);
+  });
+
+  it("lets the agent consult detected anomalies through a tool", async () => {
+    const { newThread, startRun, events, agent } = await startApi([
+      { toolCalls: [{ name: "list_anomalies", args: { range: "today" } }] },
+      { text: "rustc held a core this afternoon [ev_1]." },
+    ]);
+    agent.anomalies.reconcile(
+      [
+        {
+          kind: "sustainedCpu",
+          subject: "rustc",
+          severity: "warning",
+          summary: "rustc is busy",
+          detail: {},
+        },
+      ],
+      SCENARIO.now - 3_600_000,
+    );
+    const received = await events(await startRun((await newThread()).id, "anything wrong today?"));
+    const result = received.find((event) => event.type === "tool.result");
+    expect(result?.type === "tool.result" && JSON.stringify(result.result)).toContain(
+      '"subject":"rustc"',
+    );
+  });
+});

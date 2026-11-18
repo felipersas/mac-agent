@@ -76,7 +76,7 @@ describe("chat graph", () => {
     await harness.ask(harness.thread(), "anything odd?");
     const call = harness.models.model.calls[0];
     expect(call?.tools).toContain("top_consumers");
-    expect(call?.tools).toHaveLength(11);
+    expect(call?.tools).toHaveLength(12);
     const system = String(call?.messages[0]?.content);
     expect(system).toContain("Wednesday, 2026-11-18 14:30");
     expect(system).toContain("America/Sao_Paulo");

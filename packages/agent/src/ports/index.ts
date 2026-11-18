@@ -8,6 +8,8 @@
  */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type {
+  Anomaly,
+  AnomalyKind,
   ModelCall,
   ModelRole,
   ProviderSettings,
@@ -19,6 +21,7 @@ import type {
   Usage,
   UsageReport,
 } from "@mac-agent/shared";
+import type { Candidate } from "../domain/anomalies/detectors.ts";
 import type {
   DataRange,
   DiskUsage,
@@ -48,6 +51,33 @@ export interface MetricsPort {
 /** The machine itself, beyond what the collector records. */
 export interface SystemPort {
   identity(): MachineIdentity;
+}
+
+export interface AnomalyFilter {
+  /** Only anomalies whose condition still holds. */
+  readonly open?: boolean;
+  /** Include dismissed ones (left out by default). */
+  readonly includeDismissed?: boolean;
+  /** Only anomalies active at or after this time. */
+  readonly since?: number;
+}
+
+/** Anomalies found by the detectors, with their lifecycle. */
+export interface AnomalyStorePort {
+  /**
+   * Applies one detection pass: a condition seen again extends its anomaly,
+   * one that ended recently is reopened, a new one is opened, and open
+   * anomalies no longer detected are closed.
+   */
+  reconcile(
+    candidates: readonly Candidate[],
+    now: number,
+  ): { opened: Anomaly[]; closed: Anomaly[] };
+  list(filter?: AnomalyFilter): Anomaly[];
+  get(id: string): Anomaly | null;
+  dismiss(id: string): boolean;
+  mutedKinds(): AnomalyKind[];
+  setMutedKinds(kinds: readonly AnomalyKind[]): void;
 }
 
 /** Structured local diagnostics. Never receives secrets or model payloads. */

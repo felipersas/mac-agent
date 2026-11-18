@@ -21,6 +21,9 @@ const GB = 1024 ** 3;
 const STEP_MS = MINUTE_MS;
 
 /** Mulberry32: a small seeded PRNG, the same stream for the same seed. */
+/** How fast the battery empties during an energy-drain fault. */
+const DRAIN_PCT_PER_HOUR = 30;
+
 export function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -124,6 +127,8 @@ export function generateHistory(scenario: Scenario): HistorySpec {
     ],
   };
   const pressure: { fromMs: number; toMs: number; level: number }[] = [];
+  const unplugged: { fromMs: number; toMs: number }[] = [];
+  let diskGrowthBytes = 0;
 
   for (const fault of scenario.faults) {
     const span = faultWindow(fault);
@@ -155,6 +160,8 @@ export function generateHistory(scenario: Scenario): HistorySpec {
         break;
       }
       case "energy_drain":
+        // The drain is only visible on battery: the Mac is unplugged for the window.
+        unplugged.push({ fromMs: from, toMs: to });
         processes.push({
           name: fault.app,
           application: fault.app,
@@ -186,6 +193,7 @@ export function generateHistory(scenario: Scenario): HistorySpec {
         });
         break;
       case "disk_growth":
+        diskGrowthBytes += fault.growth_gb * GB;
         disk.entries.push({
           path: fault.path,
           bytes: 30 * GB + fault.growth_gb * GB,
@@ -216,11 +224,18 @@ export function generateHistory(scenario: Scenario): HistorySpec {
     disk: diskUsage,
     system: (ts) => {
       const active = pressure.find((p) => ts >= p.fromMs && ts < p.toMs);
+      const battery = unplugged.find((p) => ts >= p.fromMs && ts < p.toMs);
+      // The folder grew during the hour before the latest disk snapshot.
+      const grown = Math.min(1, Math.max(0, (ts - (scenario.nowMs - 2 * HOUR_MS)) / HOUR_MS));
       return {
-        batteryPct: 80,
-        onAc: true,
+        batteryPct:
+          battery === undefined
+            ? 80
+            : Math.max(5, 80 - ((ts - battery.fromMs) / HOUR_MS) * DRAIN_PCT_PER_HOUR),
+        onAc: battery === undefined,
         thermalState: 0,
-        memPressure: active === undefined ? 1 : active.level,
+        memPressure: active === undefined ? 0 : active.level,
+        diskFree: 200 * GB - grown * diskGrowthBytes,
       };
     },
   };

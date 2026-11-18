@@ -1,6 +1,7 @@
 import {
   createThreadRequestSchema,
   isTerminalEvent,
+  mutedKindsSchema,
   type ProviderSettings,
   type ProviderStatus,
   type ProviderTestResult,
@@ -13,7 +14,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { z } from "zod";
-import type { ClockPort, RunStorePort } from "../ports/index.ts";
+import type { AnomalyStorePort, ClockPort, RunStorePort } from "../ports/index.ts";
 import {
   DEFAULT_THREAD_TITLE,
   RunConflictError,
@@ -24,6 +25,9 @@ import {
 export interface AgentServices {
   readonly store: RunStorePort;
   readonly runs: RunManager;
+  readonly anomalies: AnomalyStorePort;
+  /** Background work due about once a minute (anomaly detection, schedules). */
+  readonly tick: () => void;
   readonly clock: ClockPort;
   readonly providerStatus: () => ProviderStatus;
   readonly testProvider: (settings: ProviderSettings) => Promise<ProviderTestResult>;
@@ -166,6 +170,37 @@ export function agentRoutes(services: AgentServices): Hono {
       }
     });
   });
+
+  app.get("/anomalies", (c) => {
+    const since = Number(c.req.query("since"));
+    return c.json(
+      services.anomalies.list({
+        open: c.req.query("open") === "1",
+        includeDismissed: c.req.query("dismissed") === "1",
+        ...(Number.isFinite(since) && since > 0 ? { since } : {}),
+      }),
+    );
+  });
+
+  app.get("/anomalies/muted", (c) => c.json({ kinds: services.anomalies.mutedKinds() }));
+
+  app.put("/anomalies/muted", async (c) => {
+    const request = await body(c, mutedKindsSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    services.anomalies.setMutedKinds(request.kinds);
+    return c.json({ kinds: services.anomalies.mutedKinds() });
+  });
+
+  app.get("/anomalies/:id", (c) => {
+    const anomaly = services.anomalies.get(c.req.param("id"));
+    return anomaly === null ? notFound(c) : c.json(anomaly);
+  });
+
+  app.post("/anomalies/:id/dismiss", (c) =>
+    services.anomalies.dismiss(c.req.param("id")) ? c.body(null, 204) : notFound(c),
+  );
 
   app.get("/usage", (c) => {
     const now = services.clock.now();

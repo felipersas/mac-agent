@@ -5,7 +5,13 @@ import { isAbortError, toAgentError } from "../domain/errors.ts";
 import type { MachineIdentity } from "../domain/metrics.ts";
 import { createRedactor } from "../domain/redaction.ts";
 import type { ChatGraph, RunRuntime } from "../graphs/chat/graph.ts";
-import type { ClockPort, LoggerPort, MetricsPort, RunStorePort } from "../ports/index.ts";
+import type {
+  AnomalyStorePort,
+  ClockPort,
+  LoggerPort,
+  MetricsPort,
+  RunStorePort,
+} from "../ports/index.ts";
 
 export const DEFAULT_THREAD_TITLE = "New conversation";
 const TITLE_LENGTH = 60;
@@ -21,6 +27,7 @@ export interface RunManagerDeps {
   readonly graph: ChatGraph;
   readonly store: RunStorePort;
   readonly metrics: MetricsPort;
+  readonly anomalies: AnomalyStorePort;
   readonly clock: ClockPort;
   readonly identity: MachineIdentity;
   readonly logger: LoggerPort;
@@ -73,6 +80,7 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
       ),
       toolContext: {
         metrics: deps.metrics,
+        anomalies: deps.anomalies,
         clock: deps.clock,
         nextChartId: () => `${run.id}_chart_${++charts}`,
       },

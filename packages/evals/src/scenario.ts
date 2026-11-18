@@ -68,7 +68,8 @@ const memoryPressure = strictObject({
   type: z.literal("memory_pressure"),
   start: timeSchema,
   duration: durationSchema,
-  level: z.number().min(1).max(4).default(3),
+  // The collector's scale: 1 warning, 2 critical (0 is normal).
+  level: z.number().int().min(1).max(2).default(2),
 });
 
 const faultSchema = z.discriminatedUnion("type", [
