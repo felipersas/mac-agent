@@ -54,3 +54,31 @@ expected to be revised (via `/opsx:update`) once the earlier ones land.
   budget was raised to 5 min.
 - **7-day top consumers by app group takes ~160 ms** on seeded data; add a per-app rollup
   if the dashboard polls it.
+
+### From `agent-chat` (for changes 5, 6, 7, 8 and 9)
+
+- **Tests and evals share one scenario format.** `adapters/fakes/history.ts` builds a
+  synthetic history that feeds the in-memory `MetricsPort` and, through
+  `fakes/fixture-db.ts`, a real-schema `metrics.db`. `test/chat-harness.ts` runs the graph
+  on it with a scripted model. The eval harness should start from these.
+- **Evidence ids count across a thread** (`ev_1`, `ev_2`, ...), not per run, so a
+  follow-up cannot confuse an old result with a new one.
+- **`uncitedNumbers` is a heuristic** (a number with a unit in a sentence without a
+  citation). It is meant as an eval metric and a trace warning, not a gate.
+- **Tools live in one file** (`tools/index.ts`) rather than one file per tool; split it
+  when investigation tools are added.
+- **`SystemPort` only exposes the machine identity.** Live state comes from the newest
+  sample in `metrics.db` (at most 10s old), not from a second sampling path.
+- **Prompts are `.ts` modules** (`prompts/chat/v1.ts`), not `.md` files, because the
+  Bun-compiled sidecar cannot read files next to itself.
+- **Rate limits (429) are not retried by LangChain's OpenAI client**; 5xx and network
+  errors are (two retries). Anthropic's client retries both.
+- **In the Bun binary, never import `node:sqlite` statically**, even behind a dynamic
+  import: the bundler hoists it. `node-driver.ts` resolves it at call time.
+- **Provider defaults for OpenAI and Ollama model names are unverified guesses**
+  (`PROVIDER_DEFAULTS` in `packages/shared`); the Anthropic ones are current. Confirm
+  them before release (change 9).
+- **Dev builds and the Keychain**: each rebuild has a new ad-hoc signature, so macOS may
+  ask for the login password when a debug build reads a key saved by an earlier one.
+- **Not done: task 9.2**, the five reference questions against a hosted and a local model
+  (`docs/chat-baseline.md`). It needs real keys; the eval harness can absorb it.

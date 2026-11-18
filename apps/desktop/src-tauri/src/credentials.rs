@@ -222,6 +222,28 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes to the real macOS Keychain"]
+    fn the_keychain_stores_and_deletes_a_key() {
+        let store = KeychainStore;
+        let provider = "openai-compatible";
+        let previous = store.get(provider).unwrap_or_else(|e| panic!("{e}"));
+        store
+            .set(provider, "sk-keychain-roundtrip-0123456789")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            store.get(provider).unwrap_or_else(|e| panic!("{e}")),
+            Some("sk-keychain-roundtrip-0123456789".to_string())
+        );
+        store.delete(provider).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(store.get(provider).unwrap_or_else(|e| panic!("{e}")), None);
+        // Deleting what is not there is not an error.
+        store.delete(provider).unwrap_or_else(|e| panic!("{e}"));
+        if let Some(key) = previous {
+            store.set(provider, &key).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
+    #[test]
     fn rejects_unknown_providers_and_empty_keys() {
         let credentials = credentials();
         assert!(matches!(

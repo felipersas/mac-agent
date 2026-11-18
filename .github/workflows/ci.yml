@@ -19,10 +19,15 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # The compiled sidecar runs on Bun: its SQLite driver and the checkpointer
+      # must behave like the Node ones the unit tests use.
+      - run: bun scripts/sql-contract.bun.ts
+        working-directory: packages/agent
 
   rust:
     runs-on: macos-latest
