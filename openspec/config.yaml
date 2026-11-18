@@ -1,0 +1,176 @@
+schema: spec-driven
+
+context: |
+  Language: en
+  All artifacts must be written in en.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  # Product
+  Working name: mac-agent (provisional, to be renamed).
+  A local-first macOS desktop app (Tauri) with an AI agent that monitors the user's Mac,
+  keeps a history of resource consumption, explains WHY the machine is slow or heavy
+  (not just what), generates reports with charts, and can optionally propose safe,
+  reversible cleanup/optimization actions that always require explicit user approval.
+  Primary goal: a portfolio project to learn LangGraph/LangChain, with measurable evals.
+  Platform: macOS only (v1). Differentiator vs CleanMyMac/iStat: causal explanation over
+  recorded history, learned notion of "normal" per user, human-approved actions.
+
+  # Architecture
+  Three processes, one monorepo:
+  1. Tauri shell + Rust core ("collector"): samples per-process CPU/mem, disk, battery,
+     thermal and login items every few seconds into a local SQLite time-series DB.
+     Rust stays thin: collection and native actions only. No LLM logic in Rust.
+  2. Agent sidecar (TypeScript, LangGraph.js): runs as a Tauri sidecar binary, listens on
+     127.0.0.1 on a random port with a per-launch auth token, exposes HTTP + SSE.
+     SSE streams graph events (node start/end, tool calls, interrupts) to the UI; this
+     feeds the "agent trace" panel. The sidecar reads metrics.db (read-only) and runs
+     read-only tools itself. The sidecar NEVER executes write actions: it only proposes
+     action intents. The UI asks the Rust core for a dry-run preview (stored plan), the
+     user approves, Rust executes exactly that stored plan, and the UI resumes the graph
+     with the outcome. Rust is the single enforcement point for protected paths.
+     Rust <-> sidecar control channel is stdio JSON lines (stdin: auth token, secrets,
+     shutdown; stdout: ready, notifications, pending-approval count). Never argv or env.
+     Two SQLite files: metrics.db (Rust is the only writer, WAL) and agent.db (sidecar
+     only: checkpoints, memory, runs, reports, token/cost accounting).
+  3. UI (React + Vite in the Tauri webview): menu bar item with quick status/alerts,
+     full window with sidebar (Overview, History, Chat, Reports, Actions, Settings).
+  Agent graph shape: trigger (chat | weekly report | sustained anomaly) -> parallel
+  investigators via Send (cpu/mem, disk, login items, battery/thermal, system logs) ->
+  synthesize cause -> recommend -> interrupt() for approval with dry-run preview ->
+  execute -> measure before/after impact.
+  Checkpointer: SQLite-backed (local). Long-term memory (LangGraph Store): the user's
+  "normal" baselines and a never-touch list.
+  Protected-path and protected-process rules live in ONE policy file in packages/shared,
+  consumed by both the sidecar (to filter proposals) and Rust (to enforce), with shared
+  test vectors run against both implementations.
+  Change order and dependencies are tracked in docs/roadmap.md.
+  The LLM never does math and never draws charts: it calls tools (SQL/aggregation) and
+  emits chart specs; deterministic code fetches data and renders (ECharts).
+
+  # Code architecture (decided)
+  - packages/agent uses hexagonal architecture (ports & adapters). The graph, nodes and
+    tools depend ONLY on ports (e.g. MetricsPort, SystemPort, ActionPort, MemoryPort,
+    ClockPort). Adapters implement them: real macOS/SQLite adapters, and in-memory fakes
+    for tests and evals. Domain/graph code MUST NOT import node:child_process, fs, or
+    SQLite drivers directly; only adapters may.
+  - Dependencies are wired in a single composition root (packages/agent/src/main.ts);
+    no service locators, no global singletons.
+  - apps/desktop/src-tauri (Rust) is organized as domain modules: collector, store,
+    actions, commands. Data sources and action executors sit behind traits so they can be
+    mocked. Tauri commands/events are typed end-to-end with tauri-specta, which generates
+    the TypeScript bindings into packages/shared (never hand-write IPC types).
+  - UI follows feature folders (overview, history, chat, reports, actions, settings), each
+    owning its components, hooks and queries; shared primitives live in components/ui
+    (shadcn) and a small design-tokens module.
+
+  # Data and storage (decided)
+  - SQLite time-series with raw samples (every few seconds, retained ~48h), 1-minute and
+    1-hour rollup tables for long-range history, and automatic retention/cleanup jobs.
+    Schema changes go through versioned migrations. The UI and the agent read rollups for
+    long ranges and raw samples only for short windows.
+  - LLM API keys and other secrets live in the macOS Keychain, never in files, env vars
+    or SQLite. Rust reads the Keychain and hands keys to the sidecar over stdin; the
+    sidecar keeps them in memory only. Keys never pass through the webview.
+
+  # Observability of the app itself (decided)
+  - Structured logs: pino in the sidecar, tracing in Rust, written to a local rotating log
+    file. LangSmith tracing is opt-in (off by default) and clearly disclosed in Settings,
+    since it sends data off-machine.
+  - Token and cost accounting per run/report is recorded locally and shown in the UI.
+
+  # Safety invariants (non-negotiable)
+  - v1 write actions limited to: move to Trash (never rm), quit a process, disable a login
+    item, clear a known cache dir. Every write action MUST be previewed (dry-run) and
+    approved via interrupt(); no auto-approval path exists.
+  - A protected-paths denylist (e.g. ~/Documents, ~/Desktop, ~/Library/Application Support
+    outside known caches, /System, /Applications) MUST be enforced in code, outside the
+    LLM, and cannot be overridden by the model or by memory.
+  - Redact secrets, usernames, home paths and hostnames before any data is sent to an LLM.
+  - Only aggregated summaries and samples go to the LLM, never raw logs in bulk.
+
+  # Tech stack (decided)
+  - Desktop: Tauri 2, Rust (stable). Rust crates: sysinfo, rusqlite, serde, tokio.
+  - Front-end: React + Vite + TypeScript (strict).
+  - UI: shadcn/ui + Tailwind CSS (Radix primitives).
+  - Charts: Apache ECharts.
+  - Data/state: TanStack Query (server/SQLite/sidecar data) + Zustand (UI state, graph
+    stream state).
+  - Agent: LangGraph.js + LangChain.js. Provider-agnostic through LangChain chat model
+    interface, bring-your-own-key via settings, optional local mode with Ollama.
+    Cheap model for investigators, stronger model for synthesis (configurable).
+  - Package manager / repo: pnpm workspaces.
+    apps/desktop        Tauri app (src-tauri/ Rust, src/ React)
+    packages/agent      LangGraph.js sidecar (graph, tools, memory, server)
+    packages/shared     shared types, zod schemas, constants (single source of truth
+                        for the sidecar HTTP/SSE contract)
+    packages/evals      eval harness, stress scenarios, safety suite
+  - Validation: zod at every boundary (HTTP, tool inputs/outputs, config).
+
+  # Code conventions
+  - Language: all code, comments, commit messages, UI copy and docs in English.
+  - TypeScript: strict mode, no `any` (use `unknown` + zod parse), no default exports
+    except where a framework requires them, named exports, one concept per file.
+  - Lint/format: Biome for TS/JS/JSON (lint + format, single config at repo root);
+    rustfmt + clippy (-D warnings) for Rust. Both enforced in CI and pre-commit.
+  - Naming: kebab-case files, PascalCase React components and types, camelCase values,
+    SCREAMING_SNAKE for constants. Rust follows standard Rust naming.
+  - Errors: no swallowed errors. Tools return typed results ({ ok: true, data } |
+    { ok: false, error }) and never throw across the graph boundary. Rust uses
+    thiserror; commands return Result with serializable errors.
+  - Tool design: every agent tool has a zod input schema, a zod output schema, a clear
+    description written for the model, a read/write classification, and a unit test.
+  - Prompts live in dedicated files (not inline in graph code) and are versioned.
+  - Git workflow: trunk-based. Short-lived branches, one OpenSpec change per PR, squash
+    merge into main. Conventional Commits. Local hooks via lefthook (biome, clippy,
+    typecheck on staged files). GitHub Actions CI runs Biome, tsc, clippy, rustfmt check,
+    Vitest and cargo test on every PR; main must stay green.
+  - Testing: Vitest (unit + integration for TS), cargo test (Rust), no UI e2e in v1.
+    Unit tests of graphs/nodes use a scripted fake chat model (deterministic responses)
+    plus the in-memory port fakes. packages/evals records real model responses
+    (record/replay) so evals are cheap and reproducible, with a flag to run live on demand.
+    packages/evals holds the stress scenarios (known culprit injected) and the adversarial
+    safety suite; safety violations must be exactly 0 to pass.
+  - Documentation: short ADRs in docs/adr/ (one per significant decision, e.g. sidecar vs
+    in-webview agent, hexagonal ports, Trash instead of rm), Mermaid diagrams in docs/,
+    and a README that leads with demo + eval results. ADRs record the "why"; OpenSpec
+    records the "what" and the change history. Do not duplicate between them.
+
+  # UI direction
+  - Visual language: dark-first, dense, Linear/Raycast-inspired. Thin 1px borders, subtle
+    elevation, restrained accent color, tabular-nums for all metrics, monospaced font
+    for process names/paths, generous use of keyboard shortcuts and a command palette.
+  - Light theme supported via CSS variables but dark is the design target.
+  - Layout: menu bar item (status glyph, top consumers, pending approvals) opening the
+    main window with a left sidebar: Overview, History, Chat, Reports, Actions, Settings.
+  - Chat is a first-class view; the agent trace (live graph, current node, tool calls,
+    pending approval) is a collapsible panel available from Chat and Actions.
+  - Charts: ECharts themed from design tokens; every chart supports time-range brush,
+    hover crosshair, and is downsampled server-side (SQLite) for large ranges.
+  - Approvals: always show a dry-run diff (what will be moved/quit/disabled, size freed)
+    with explicit Approve / Reject, and an undo path where technically possible.
+  - Accessibility: keyboard navigable, visible focus rings, color is never the only
+    signal, respects prefers-reduced-motion.
+
+rules:
+  proposal:
+    - State the user-visible outcome and what is explicitly out of scope
+    - Call out any change that touches write actions or the safety invariants
+    - Keep proposals under 500 words
+  specs:
+    - Write requirements with SHALL/MUST and at least one scenario each
+    - Any new write capability MUST include scenarios for dry-run, approval and rejection
+  design:
+    - Include a short section on data flow across Rust, sidecar and UI when it applies
+    - Note any LLM cost or privacy implication (what data leaves the machine)
+  tasks:
+    - Break tasks into chunks of at most 2 hours
+    - Every task that adds an agent tool includes its zod schemas and a test
+
+operations:
+  apply:
+    guidance:
+      - Run biome, clippy and the relevant tests before marking a task done
+      - Do not add dependencies outside the decided stack without noting why
+  archive:
+    guidance:
+      - Summarize the archive outcome before finishing
