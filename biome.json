@@ -1,6 +1,10 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
     "includes": [
       "**",
@@ -12,8 +16,16 @@
       "!pnpm-lock.yaml"
     ]
   },
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
-  "css": { "parser": { "tailwindDirectives": true } },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
   "linter": {
     "rules": {
       "preset": "recommended",
@@ -22,20 +34,63 @@
         "noNonNullAssertion": "error",
         "useFilenamingConvention": {
           "level": "error",
-          "options": { "filenameCases": ["kebab-case"], "requireAscii": true }
+          "options": {
+            "filenameCases": ["kebab-case"],
+            "requireAscii": true
+          }
         }
       },
-      "suspicious": { "noExplicitAny": "error" }
+      "suspicious": {
+        "noExplicitAny": "error"
+      }
     }
   },
   "overrides": [
     {
+      "includes": [
+        "packages/agent/src/**",
+        "!packages/agent/src/adapters/**",
+        "!packages/agent/src/main.ts",
+        "!**/*.test.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:fs": "Only adapters touch the file system; go through a port.",
+                  "node:fs/promises": "Only adapters touch the file system; go through a port.",
+                  "node:child_process": "Only adapters run processes; go through a port.",
+                  "node:sqlite": "Only adapters open databases; go through a port.",
+                  "bun:sqlite": "Only adapters open databases; go through a port."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/globals.css"],
-      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noImportantStyles": "off"
+          }
+        }
+      }
     },
     {
       "includes": ["**/*.config.ts"],
-      "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
+      "linter": {
+        "rules": {
+          "style": {
+            "noDefaultExport": "off"
+          }
+        }
+      }
     }
   ]
 }
