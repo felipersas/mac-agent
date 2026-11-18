@@ -20,8 +20,15 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.9",
+    "@langchain/anthropic": "^1.6.5",
+    "@langchain/core": "^1.4.1",
+    "@langchain/langgraph": "^1.7.5",
+    "@langchain/langgraph-checkpoint": "1.2.3",
+    "@langchain/ollama": "^1.3.0",
+    "@langchain/openai": "^1.8.4",
     "@mac-agent/shared": "workspace:*",
     "hono": "^4.13.19",
+    "pino": "^10.4.0",
     "zod": "^4.6.7"
   }
 }

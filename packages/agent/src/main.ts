@@ -50,6 +50,9 @@ function main(): void {
       if (message.type === "shutdown") {
         process.exit(0);
       }
+      if (message.type === "secrets") {
+        return;
+      }
       if (initialized) {
         log("ignoring repeated init message");
         return;

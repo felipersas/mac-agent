@@ -17,9 +17,20 @@ export const shutdownMessageSchema = z.object({
   type: z.literal("shutdown"),
 });
 
+/**
+ * API keys from the macOS Keychain, sent after `init` and whenever one changes.
+ * The sidecar keeps them in memory only. A provider missing from the map has
+ * no key.
+ */
+export const secretsMessageSchema = z.object({
+  type: z.literal("secrets"),
+  providers: z.record(z.string(), z.string()),
+});
+
 export const hostMessageSchema = z.discriminatedUnion("type", [
   initMessageSchema,
   shutdownMessageSchema,
+  secretsMessageSchema,
 ]);
 
 export const readyMessageSchema = z.object({
