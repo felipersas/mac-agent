@@ -14,6 +14,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group.tsx";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format.ts";
 import { errorMessage } from "@/lib/ipc.ts";
 import { type ThemeChoice, useThemeStore } from "@/lib/theme.ts";
+import { ProviderSettings } from "./provider-settings.tsx";
 import { useCollectionStatus, useDeleteHistory, useSetPaused } from "./queries.ts";
 
 const THEMES: readonly { choice: ThemeChoice; label: string }[] = [
@@ -162,6 +163,7 @@ export function SettingsPage() {
     <Page title="Settings">
       <div className="flex max-w-3xl flex-col gap-4">
         <Appearance />
+        <ProviderSettings />
         <Panel title="Data collection and history">
           <Collection />
         </Panel>

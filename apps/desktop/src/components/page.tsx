@@ -2,14 +2,22 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
 /** A screen: title row with optional controls, then scrollable content. */
-export function Page(props: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Page(props: {
+  title: string;
+  actions?: ReactNode;
+  children: ReactNode;
+  /** The content manages its own padding and scrolling. */
+  flush?: boolean;
+}) {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4">
         <h1 className="font-semibold text-base">{props.title}</h1>
         {props.actions}
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">{props.children}</div>
+      <div className={cn("min-h-0 flex-1", props.flush === true ? "" : "overflow-y-auto p-4")}>
+        {props.children}
+      </div>
     </div>
   );
 }

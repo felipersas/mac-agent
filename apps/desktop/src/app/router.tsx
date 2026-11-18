@@ -4,6 +4,8 @@ import {
   createRouter,
   type RouterHistory,
 } from "@tanstack/react-router";
+import { ChatPage } from "@/features/chat/chat-page.tsx";
+import { parseChatSearch } from "@/features/chat/search.ts";
 import { HistoryPage } from "@/features/history/history-page.tsx";
 import { parseHistorySearch } from "@/features/history/search.ts";
 import { OverviewPage } from "@/features/overview/overview-page.tsx";
@@ -30,12 +32,8 @@ const historyRoute = createRoute({
 const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/chat",
-  component: () => (
-    <PlaceholderPage
-      title="Chat"
-      description="Ask why your Mac is slow and get an answer backed by the recorded history. It arrives with the agent."
-    />
-  ),
+  validateSearch: parseChatSearch,
+  component: ChatPage,
 });
 
 const reportsRoute = createRoute({

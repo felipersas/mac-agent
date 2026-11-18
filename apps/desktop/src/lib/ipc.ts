@@ -17,6 +17,7 @@ export type {
   LoginItemKind,
   LoginItemRecord,
   ProcessMetric,
+  ProviderKeyStatus_Serialize as ProviderKeyStatus,
   Resolution,
   SeriesRequest,
   SeriesResponse,

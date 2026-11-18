@@ -11,6 +11,7 @@ import type {
   CollectionStatus,
   LiveSnapshot,
   LoginItemRecord,
+  ProviderKeyStatus,
   SeriesRequest,
   SidecarState,
   TopEntry,
@@ -66,6 +67,11 @@ export const commands = {
   ),
   setCollectionPaused: vi.fn(async (_paused: boolean) => null),
   deleteHistory: vi.fn(async () => null),
+  providerKeyStatus: vi.fn(async (): Promise<ProviderKeyStatus[]> => []),
+  setProviderKey: vi.fn(
+    async (_provider: string, _key: string): Promise<ProviderKeyStatus[]> => [],
+  ),
+  deleteProviderKey: vi.fn(async (_provider: string): Promise<ProviderKeyStatus[]> => []),
 };
 
 export function onWindowVisibility(listener: (visible: boolean) => void): () => void {

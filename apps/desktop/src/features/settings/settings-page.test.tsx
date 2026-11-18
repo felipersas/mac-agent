@@ -11,6 +11,11 @@ vi.mock("@/lib/ipc.ts", async (original) => ({
   ...(await import("../../../test/ipc-mock.ts")).ipcMock,
 }));
 
+vi.mock(
+  "@/lib/agent-client.ts",
+  async () => (await import("../../../test/agent-mock.ts")).agentMock,
+);
+
 describe("Settings: theme", () => {
   beforeEach(resetIpc);
   afterEach(() => {

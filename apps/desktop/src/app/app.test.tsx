@@ -9,6 +9,7 @@ vi.mock("@/lib/ipc.ts", async (original) => ({
   ...(await original<object>()),
   ...(await import("../../test/ipc-mock.ts")).ipcMock,
 }));
+vi.mock("@/lib/agent-client.ts", async () => (await import("../../test/agent-mock.ts")).agentMock);
 vi.mock("@/lib/chart/echarts.ts", () =>
   import("../../test/fake-echarts.ts").then((module) => module.echartsMock),
 );
@@ -41,7 +42,6 @@ describe("navigation", () => {
   });
 
   it.each([
-    ["/chat", "Chat"],
     ["/reports", "Reports"],
     ["/actions", "Actions"],
   ])("%s explains that the section is not available yet", async (path, title) => {

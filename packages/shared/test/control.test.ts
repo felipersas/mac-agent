@@ -5,11 +5,17 @@ const TOKEN = "a".repeat(64);
 
 describe("control channel messages", () => {
   it("parses a valid init message and defaults allowedOrigins", () => {
-    const result = parseHostLine(JSON.stringify({ type: "init", token: TOKEN }));
+    const result = parseHostLine(
+      JSON.stringify({ type: "init", token: TOKEN, dataDir: "/tmp/data" }),
+    );
     expect(result).toEqual({
       ok: true,
-      data: { type: "init", token: TOKEN, allowedOrigins: [] },
+      data: { type: "init", token: TOKEN, allowedOrigins: [], dataDir: "/tmp/data" },
     });
+  });
+
+  it("rejects an init message without a data directory", () => {
+    expect(parseHostLine(JSON.stringify({ type: "init", token: TOKEN })).ok).toBe(false);
   });
 
   it("rejects an init message with a short token", () => {
