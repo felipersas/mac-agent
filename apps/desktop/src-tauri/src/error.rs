@@ -10,6 +10,10 @@ pub enum AppError {
     SidecarSpawn(String),
     #[error("metrics store error: {0}")]
     Store(String),
+    #[error("credential store error: {0}")]
+    Credentials(String),
+    #[error("invalid request: {0}")]
+    Invalid(String),
     #[error("internal error: {0}")]
     Internal(String),
 }

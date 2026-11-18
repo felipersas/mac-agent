@@ -6,7 +6,7 @@
 mod process;
 mod supervisor;
 
-pub use process::{CommandSpec, ProcessSpawner};
+pub use process::{CommandSpec, Greeting, ProcessSpawner, SidecarInput};
 pub use supervisor::{Supervisor, SupervisorHandle, Timings};
 
 use serde::{Deserialize, Serialize};

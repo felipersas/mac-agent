@@ -20,13 +20,73 @@ pub struct CommandSpec {
     pub cwd: Option<PathBuf>,
 }
 
+/// Extra control lines sent right after `init` on every start (API keys).
+pub type Greeting = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Writes control lines to whichever sidecar is currently running.
+#[derive(Clone, Default)]
+pub struct SidecarInput {
+    current: Arc<std::sync::Mutex<Option<Arc<Mutex<ChildStdin>>>>>,
+}
+
+impl SidecarInput {
+    fn attach(&self, stdin: Arc<Mutex<ChildStdin>>) {
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stdin);
+    }
+
+    /// Sends one JSON line. Without a running sidecar nothing happens: the
+    /// next one receives the current state in its greeting.
+    pub fn send(&self, line: String) {
+        let stdin = self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(stdin) = stdin else {
+            return;
+        };
+        tokio::spawn(async move {
+            let mut stdin = stdin.lock().await;
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                tracing::debug!("sidecar is gone; control line dropped");
+            }
+        });
+    }
+}
+
 pub struct ProcessSpawner {
     spec: CommandSpec,
+    data_dir: PathBuf,
+    greeting: Greeting,
+    input: SidecarInput,
 }
 
 impl ProcessSpawner {
     pub fn new(spec: CommandSpec) -> Self {
-        Self { spec }
+        Self {
+            spec,
+            data_dir: std::env::temp_dir(),
+            greeting: Arc::new(Vec::new),
+            input: SidecarInput::default(),
+        }
+    }
+
+    /// Where the sidecar keeps `agent.db` and logs, and finds `metrics.db`.
+    pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = data_dir;
+        self
+    }
+
+    pub fn with_greeting(mut self, greeting: Greeting) -> Self {
+        self.greeting = greeting;
+        self
+    }
+
+    pub fn input(&self) -> SidecarInput {
+        self.input.clone()
     }
 }
 
@@ -44,11 +104,12 @@ struct ProcessGuard {
     _stdin: Arc<Mutex<ChildStdin>>,
 }
 
-fn init_line(token: &str, allowed_origins: &[String]) -> String {
+fn init_line(token: &str, allowed_origins: &[String], data_dir: &std::path::Path) -> String {
     let message = serde_json::json!({
         "type": "init",
         "token": token,
         "allowedOrigins": allowed_origins,
+        "dataDir": data_dir,
     });
     format!("{message}\n")
 }
@@ -79,14 +140,19 @@ impl Spawner for ProcessSpawner {
             .ok_or_else(|| AppError::SidecarSpawn("stdout unavailable".into()))?;
 
         let (tx, rx) = mpsc::channel(16);
-        let init = init_line(token, allowed_origins);
+        let mut hello = init_line(token, allowed_origins, &self.data_dir);
+        for line in (self.greeting)() {
+            hello.push_str(&line);
+        }
 
-        // The token travels over stdin only: never argv, never the environment.
+        // The token and the keys travel over stdin only: never argv, never the
+        // environment.
         let stdin = Arc::new(Mutex::new(stdin));
+        self.input.attach(Arc::clone(&stdin));
         let writer = Arc::clone(&stdin);
         tokio::spawn(async move {
             let mut stdin = writer.lock().await;
-            if stdin.write_all(init.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            if stdin.write_all(hello.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
                 tracing::warn!("failed to send init to sidecar");
             }
         });
@@ -151,6 +217,43 @@ mod tests {
             next(&mut handle).await,
             Some(SidecarEvent::Ready { port: 4242 })
         );
+    }
+
+    #[tokio::test]
+    async fn sends_data_dir_greeting_and_later_lines_over_stdin() {
+        let out = std::env::temp_dir().join(format!("mac-agent-stdin-{}", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let script = format!(
+            r#"read a; read b; echo '{{"type":"ready","port":7}}'; read c; printf '%s\n%s\n%s\n' "$a" "$b" "$c" > '{}'"#,
+            out.display()
+        );
+        let spawner = stub(&script)
+            .with_data_dir(PathBuf::from("/tmp/agent-data"))
+            .with_greeting(Arc::new(|| {
+                vec!["{\"type\":\"secrets\",\"n\":1}\n".to_string()]
+            }));
+        let input = spawner.input();
+        // Nothing is running yet: this line is dropped, not queued.
+        input.send("{\"dropped\":true}\n".to_string());
+        let mut handle = spawner
+            .spawn("tok", &[])
+            .unwrap_or_else(|e| panic!("spawn failed: {e}"));
+        assert_eq!(
+            next(&mut handle).await,
+            Some(SidecarEvent::Ready { port: 7 })
+        );
+        input.send("{\"type\":\"secrets\",\"n\":2}\n".to_string());
+        assert_eq!(next(&mut handle).await, Some(SidecarEvent::Exited));
+
+        let received = std::fs::read_to_string(&out).unwrap_or_default();
+        let _ = std::fs::remove_file(&out);
+        let lines: Vec<&str> = received.lines().collect();
+        assert!(
+            lines[0].contains(r#""dataDir":"/tmp/agent-data""#),
+            "{received}"
+        );
+        assert_eq!(lines[1], r#"{"type":"secrets","n":1}"#);
+        assert_eq!(lines[2], r#"{"type":"secrets","n":2}"#);
     }
 
     #[tokio::test]

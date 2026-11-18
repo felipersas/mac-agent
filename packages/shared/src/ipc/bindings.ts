@@ -14,6 +14,15 @@ export const commands = {
 	getSidecarEndpoint: (options?: InvokeOptions) => __TAURI_INVOKE<Endpoint>("get_sidecar_endpoint", undefined, options),
 	/**  Asks the supervisor to try again after it gave up. */
 	retrySidecar: (options?: InvokeOptions) => __TAURI_INVOKE<void>("retry_sidecar", undefined, options),
+	/**  Stores a provider API key in the Keychain and hands it to the agent. */
+	setProviderKey: (provider: string, key: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderKeyStatus_Serialize[]>("set_provider_key", { provider, key }, options),
+	/**  Removes a provider API key; the agent can no longer use that provider. */
+	deleteProviderKey: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderKeyStatus_Serialize[]>("delete_provider_key", { provider }, options),
+	/**
+	 *  Which providers have a key, with a masked form. The key itself never
+	 *  reaches the UI.
+	 */
+	providerKeyStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderKeyStatus_Serialize[]>("provider_key_status", undefined, options),
 	/**
 	 *  A metric over a time range. The resolution is chosen automatically and the
 	 *  result never exceeds 2000 points; sleep, pause and downtime come back as gaps.
@@ -40,7 +49,7 @@ export const events = {
 
 /* Types */
 /**  Errors returned to the UI. Serialized as `{ kind, message }`. */
-export type AppError = { kind: "sidecarNotReady"; message: string } | { kind: "sidecarSpawn"; message: string } | { kind: "store"; message: string } | { kind: "internal"; message: string };
+export type AppError = { kind: "sidecarNotReady"; message: string } | { kind: "sidecarSpawn"; message: string } | { kind: "store"; message: string } | { kind: "credentials"; message: string } | { kind: "invalid"; message: string } | { kind: "internal"; message: string };
 
 export type CollectionStatus = CollectionStatus_Serialize | CollectionStatus_Deserialize;
 
@@ -167,6 +176,25 @@ export type ProcessMetric = "cpu" | "memory" |
  *  summarized points report the average as the maximum.
  */
 "energy";
+
+/**  What the UI may know about a stored key: that it exists, and a masked form. */
+export type ProviderKeyStatus = ProviderKeyStatus_Serialize | ProviderKeyStatus_Deserialize;
+
+/**  What the UI may know about a stored key: that it exists, and a masked form. */
+export type ProviderKeyStatus_Deserialize = {
+	provider: string,
+	present: boolean,
+	/**  For example `sk-a…9f2c`. Never enough to reconstruct the key. */
+	masked?: string | null,
+};
+
+/**  What the UI may know about a stored key: that it exists, and a masked form. */
+export type ProviderKeyStatus_Serialize = {
+	provider: string,
+	present: boolean,
+	/**  For example `sk-a…9f2c`. Never enough to reconstruct the key. */
+	masked: string | null,
+};
 
 export type Resolution = "raw" | "minute" | "hour";
 

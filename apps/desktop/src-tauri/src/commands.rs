@@ -47,6 +47,46 @@ pub fn retry_sidecar(supervisor: State<'_, SupervisorHandle>) {
     supervisor.retry();
 }
 
+// ---- Provider keys ---------------------------------------------------------
+
+use crate::credentials::{Credentials, ProviderKeyStatus};
+use crate::sidecar::SidecarInput;
+
+/// Stores a provider API key in the Keychain and hands it to the agent.
+#[tauri::command]
+#[specta::specta]
+pub fn set_provider_key(
+    credentials: State<'_, Credentials>,
+    sidecar: State<'_, SidecarInput>,
+    provider: String,
+    key: String,
+) -> AppResult<Vec<ProviderKeyStatus>> {
+    credentials.set(&provider, &key)?;
+    sidecar.send(credentials.secrets_line());
+    Ok(credentials.status())
+}
+
+/// Removes a provider API key; the agent can no longer use that provider.
+#[tauri::command]
+#[specta::specta]
+pub fn delete_provider_key(
+    credentials: State<'_, Credentials>,
+    sidecar: State<'_, SidecarInput>,
+    provider: String,
+) -> AppResult<Vec<ProviderKeyStatus>> {
+    credentials.delete(&provider)?;
+    sidecar.send(credentials.secrets_line());
+    Ok(credentials.status())
+}
+
+/// Which providers have a key, with a masked form. The key itself never
+/// reaches the UI.
+#[tauri::command]
+#[specta::specta]
+pub fn provider_key_status(credentials: State<'_, Credentials>) -> Vec<ProviderKeyStatus> {
+    credentials.status()
+}
+
 // ---- Metrics ---------------------------------------------------------------
 
 use std::path::PathBuf;

@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod collector;
 pub mod commands;
+pub mod credentials;
 pub mod error;
 pub mod sidecar;
 pub mod store;
@@ -21,6 +22,7 @@ use crate::collector::sampler::{Collector, CollectorConfig, SlowSampler};
 use crate::collector::system::{Unavailable, process_source, system_source};
 use crate::collector::{Clock, CollectorTimings, DiskUsageSource, SystemClock, collector_channel};
 use crate::commands::{MetricsState, SidecarStateChanged, WindowVisibilityChanged};
+use crate::credentials::{Credentials, KeychainStore};
 use crate::sidecar::{
     CommandSpec, ProcessSpawner, SidecarState, StateSink, Supervisor, SupervisorHandle, Timings,
 };
@@ -38,6 +40,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::get_sidecar_state,
             commands::get_sidecar_endpoint,
             commands::retry_sidecar,
+            commands::set_provider_key,
+            commands::delete_provider_key,
+            commands::provider_key_status,
             commands::query_series,
             commands::top_consumers,
             commands::live_snapshot,
@@ -208,8 +213,17 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app);
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let credentials = Credentials::new(Arc::new(KeychainStore));
+            let greeting = credentials.clone();
+            let spawner = ProcessSpawner::new(sidecar_command())
+                .with_data_dir(data_dir)
+                .with_greeting(Arc::new(move || vec![greeting.secrets_line()]));
+            app.manage(spawner.input());
+            app.manage(credentials);
             let (supervisor, handle) = Supervisor::new(
-                ProcessSpawner::new(sidecar_command()),
+                spawner,
                 TauriSink(app.handle().clone()),
                 Timings::default(),
                 allowed_origins(),
