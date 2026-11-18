@@ -20,16 +20,26 @@ thiserror = "2"
 tokio = { version = "1", features = ["process", "io-util", "time", "sync", "macros", "rt"] }
 getrandom = "0.3"
 tracing = "0.1"
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+plist = "1"
+libc = "0.2"
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", features = ["test-util", "rt-multi-thread"] }
 
 [lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+
+# SQLite is C compiled by `cc`: optimize it in dev builds too, so debug-mode
+# queries and tests are not unrepresentatively slow.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

@@ -14,6 +14,20 @@ export const commands = {
 	getSidecarEndpoint: (options?: InvokeOptions) => __TAURI_INVOKE<Endpoint>("get_sidecar_endpoint", undefined, options),
 	/**  Asks the supervisor to try again after it gave up. */
 	retrySidecar: (options?: InvokeOptions) => __TAURI_INVOKE<void>("retry_sidecar", undefined, options),
+	/**
+	 *  A metric over a time range. The resolution is chosen automatically and the
+	 *  result never exceeds 2000 points; sleep, pause and downtime come back as gaps.
+	 */
+	querySeries: (request: SeriesRequest, options?: InvokeOptions) => __TAURI_INVOKE<SeriesResponse>("query_series", { request }, options),
+	/**  Highest consumers of a metric over a range, by process or by application. */
+	topConsumers: (request: TopRequest, options?: InvokeOptions) => __TAURI_INVOKE<TopEntry_Serialize[]>("top_consumers", { request }, options),
+	listLoginItems: (options?: InvokeOptions) => __TAURI_INVOKE<LoginItemRecord[]>("list_login_items", undefined, options),
+	diskUsage: (options?: InvokeOptions) => __TAURI_INVOKE<DiskUsageSnapshot_Serialize>("disk_usage", undefined, options),
+	collectionStatus: (options?: InvokeOptions) => __TAURI_INVOKE<CollectionStatus_Serialize>("collection_status", undefined, options),
+	/**  Pause or resume collection; the choice persists across restarts. */
+	setCollectionPaused: (paused: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_collection_paused", { paused }, options),
+	/**  Irreversibly removes all recorded history. The UI must confirm first. */
+	deleteHistory: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_history", undefined, options),
 };
 
 /** Events */
@@ -23,7 +37,49 @@ export const events = {
 
 /* Types */
 /**  Errors returned to the UI. Serialized as `{ kind, message }`. */
-export type AppError = { kind: "sidecarNotReady"; message: string } | { kind: "sidecarSpawn"; message: string } | { kind: "internal"; message: string };
+export type AppError = { kind: "sidecarNotReady"; message: string } | { kind: "sidecarSpawn"; message: string } | { kind: "store"; message: string } | { kind: "internal"; message: string };
+
+export type CollectionStatus = CollectionStatus_Serialize | CollectionStatus_Deserialize;
+
+export type CollectionStatus_Deserialize = {
+	paused: boolean,
+	lastSampleTs?: number | null,
+	dbSizeBytes: number | null,
+	sampleIntervalMs: number | null,
+};
+
+export type CollectionStatus_Serialize = {
+	paused: boolean,
+	lastSampleTs: number | null,
+	dbSizeBytes: number | null,
+	sampleIntervalMs: number | null,
+};
+
+export type DiskUsageRecord = DiskUsageRecord_Serialize | DiskUsageRecord_Deserialize;
+
+export type DiskUsageRecord_Deserialize = {
+	path: string,
+	bytes?: number | null,
+	noAccess: boolean,
+};
+
+export type DiskUsageRecord_Serialize = {
+	path: string,
+	bytes: number | null,
+	noAccess: boolean,
+};
+
+export type DiskUsageSnapshot = DiskUsageSnapshot_Serialize | DiskUsageSnapshot_Deserialize;
+
+export type DiskUsageSnapshot_Deserialize = {
+	ts?: number | null,
+	entries: DiskUsageRecord_Deserialize[],
+};
+
+export type DiskUsageSnapshot_Serialize = {
+	ts: number | null,
+	entries: DiskUsageRecord_Serialize[],
+};
 
 /**  What the UI needs to reach the sidecar. Never persisted. */
 export type Endpoint = {
@@ -31,11 +87,100 @@ export type Endpoint = {
 	token: string,
 };
 
+export type GapKind = "sleep" | "paused" | 
+/**  The app was not running. */
+"stopped";
+
+export type GapSegment = {
+	start: number | null,
+	end: number | null,
+	kind: GapKind,
+};
+
+export type GroupBy = "process" | "appGroup";
+
+export type LoginItemKind = "userAgent" | "systemAgent" | "systemDaemon" | "backgroundItem";
+
+export type LoginItemRecord = {
+	label: string,
+	path: string,
+	kind: LoginItemKind,
+	enabled: boolean,
+	firstSeen: number | null,
+	/**  First seen after the very first snapshot. */
+	isNew: boolean,
+};
+
+export type ProcessMetric = "cpu" | "memory";
+
+export type Resolution = "raw" | "minute" | "hour";
+
+export type SeriesPoint = {
+	ts: number | null,
+	avg: number | null,
+	max: number | null,
+};
+
+export type SeriesRequest = {
+	target: SeriesTarget,
+	fromMs: number | null,
+	toMs: number | null,
+};
+
+export type SeriesResponse = {
+	resolution: Resolution,
+	bucketMs: number | null,
+	points: SeriesPoint[],
+	gaps: GapSegment[],
+};
+
+export type SeriesTarget = { kind: "system"; metric: SystemMetric } | { kind: "process"; identityId: number; metric: ProcessMetric };
+
 export type SidecarState = "starting" | "ready" | "restarting" | "unavailable";
 
 /**  Emitted whenever the agent sidecar changes state. */
 export type SidecarStateChanged = {
 	state: SidecarState,
+};
+
+export type SystemMetric = "cpuPct" | "memUsed" | "memPressure" | "swapUsed" | "load1" | "diskFree" | "batteryPct" | "onAc" | "thermalState";
+
+export type TopEntry = TopEntry_Serialize | TopEntry_Deserialize;
+
+export type TopEntry_Deserialize = {
+	/**  Set when grouping by process. */
+	identityId?: number | null,
+	name: string,
+	appGroup?: string | null,
+	/**  Average over every tick in the range; ticks without the entry count as 0. */
+	avg: number | null,
+	/**  Not tracked for energy. */
+	max?: number | null,
+	/**  Fraction (0..1) of the summed average of everything recorded, `other` included. */
+	share: number | null,
+};
+
+export type TopEntry_Serialize = {
+	/**  Set when grouping by process. */
+	identityId: number | null,
+	name: string,
+	appGroup: string | null,
+	/**  Average over every tick in the range; ticks without the entry count as 0. */
+	avg: number | null,
+	/**  Not tracked for energy. */
+	max: number | null,
+	/**  Fraction (0..1) of the summed average of everything recorded, `other` included. */
+	share: number | null,
+};
+
+export type TopMetric = "cpu" | "memory" | "energy";
+
+export type TopRequest = {
+	metric: TopMetric,
+	groupBy: GroupBy,
+	fromMs: number | null,
+	toMs: number | null,
+	limit: number,
 };
 
 /* Tauri Specta runtime */

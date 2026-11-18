@@ -33,3 +33,25 @@ expected to be revised (via `/opsx:update`) once the earlier ones land.
 - **Ports (`MetricsPort`, `SystemPort`, `ActionPort`, `MemoryPort`, `ClockPort`)** - owned by
   `agent-chat`; evals and every later change reuse them.
 - **Protected-resource policy file + test vectors** - owned by `approved-actions`.
+
+## Handoff notes
+
+### From `metrics-collector` (for changes 3, 4 and 9)
+
+- **Resolution is age-aware, not only range-aware.** Raw samples exist for 48h, so a short
+  window in the past must read the 1-minute or 1-hour table. The sidecar's `MetricsPort`
+  adapter must apply the same rule as the Rust query layer (see `docs/metrics-schema.md`).
+- **The `other` row** (`name = 'other'`, empty `exe_path`) counts toward totals and must be
+  excluded from rankings.
+- **Rollups lag** by up to one minute (1m) or one hour (1h); live views should read raw.
+- **Per-app maxima from rollups are upper bounds** (sum of per-process maxima).
+- **Energy impact is sampled every 60s** and held between refreshes; `threads` is always
+  NULL on macOS.
+- **Disk scan skips consent-gated folders** (Desktop, Documents, Downloads, Pictures,
+  Music, Movies, cloud storage, other apps' containers, Mail, Messages). They are stored
+  as "no access". Change 9 lifts this per folder after the user grants permission.
+- **The 60s disk budget does not finish on a large home directory**, and the walk order is
+  fixed, so the same folders stay unknown. Rotate the order or resume from the last
+  position before the disk view is built in change 3.
+- **7-day top consumers by app group takes ~160 ms** on seeded data; add a per-app rollup
+  if the dashboard polls it.

@@ -8,8 +8,16 @@ pub enum AppError {
     SidecarNotReady(String),
     #[error("failed to start the agent: {0}")]
     SidecarSpawn(String),
+    #[error("metrics store error: {0}")]
+    Store(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+impl From<crate::store::StoreError> for AppError {
+    fn from(error: crate::store::StoreError) -> Self {
+        Self::Store(error.to_string())
+    }
+}

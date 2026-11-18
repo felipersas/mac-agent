@@ -6,11 +6,20 @@ pub mod sidecar;
 pub mod store;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_specta::Event;
 
-use crate::commands::SidecarStateChanged;
+use crate::collector::disk::HomeDiskUsage;
+use crate::collector::energy::TopEnergy;
+use crate::collector::login_items::LaunchItems;
+use crate::collector::power::PmsetPower;
+use crate::collector::sampler::{Collector, CollectorConfig, SlowSampler};
+use crate::collector::system::{Unavailable, process_source, system_source};
+use crate::collector::{Clock, CollectorTimings, DiskUsageSource, SystemClock, collector_channel};
+use crate::commands::{MetricsState, SidecarStateChanged};
 use crate::sidecar::{
     CommandSpec, ProcessSpawner, SidecarState, StateSink, Supervisor, SupervisorHandle, Timings,
 };
@@ -28,6 +37,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::get_sidecar_state,
             commands::get_sidecar_endpoint,
             commands::retry_sidecar,
+            commands::query_series,
+            commands::top_consumers,
+            commands::list_login_items,
+            commands::disk_usage,
+            commands::collection_status,
+            commands::set_collection_paused,
+            commands::delete_history,
         ])
         .events(tauri_specta::collect_events![SidecarStateChanged])
 }
@@ -93,6 +109,53 @@ fn allowed_origins() -> Vec<String> {
     }
 }
 
+/// Starts the metrics writer and the collector. Nothing here waits on the
+/// database or the OS: the writer opens `metrics.db` on its own thread and the
+/// first sample happens on the collector task.
+fn start_metrics(app: &tauri::App) -> Result<MetricsState, Box<dyn std::error::Error>> {
+    let data_dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&data_dir)?;
+    let db_path = data_dir.join("metrics.db");
+
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let (writer, writer_task) = store::writer_channel(db_path.clone());
+    tauri::async_runtime::spawn_blocking(move || writer_task.run());
+
+    let (slow, slow_readings) = SlowSampler::new(
+        Box::new(PmsetPower),
+        Box::new(TopEnergy),
+        Arc::clone(&clock),
+    );
+    let collector = Collector::new(
+        CollectorConfig::default(),
+        Arc::clone(&clock),
+        system_source(),
+        process_source(),
+        slow_readings,
+        writer.clone(),
+    );
+    let disk_usage: Arc<dyn DiskUsageSource> = match HomeDiskUsage::home() {
+        Ok(source) => Arc::new(source),
+        Err(error) => Arc::new(Unavailable(error.to_string())),
+    };
+    let (handle, runner) = collector_channel(
+        collector,
+        slow,
+        Arc::new(LaunchItems::system()),
+        disk_usage,
+        writer,
+        Arc::clone(&clock),
+        CollectorTimings::default(),
+    );
+    tauri::async_runtime::spawn(runner.run());
+
+    Ok(MetricsState {
+        db_path,
+        collector: handle,
+        clock,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = specta_builder();
@@ -114,6 +177,7 @@ pub fn run() {
             );
             app.manage(handle);
             tauri::async_runtime::spawn(supervisor.run());
+            app.manage(start_metrics(app)?);
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -122,6 +186,12 @@ pub fn run() {
         Ok(app) => app.run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<SupervisorHandle>().shutdown();
+                // Record a clean `stop`; if this times out the next start
+                // closes the gap itself.
+                let metrics = app.state::<MetricsState>().collector.clone();
+                tauri::async_runtime::block_on(async {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), metrics.shutdown()).await;
+                });
             }
         }),
         Err(error) => {
