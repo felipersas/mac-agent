@@ -400,3 +400,41 @@ describe("anomalies", () => {
     );
   });
 });
+
+describe("reports", () => {
+  it("generates a report for exactly the requested range, lists it and deletes it", async () => {
+    const { api } = await startApi([{ text: "CPU averaged {{fact:cpu_avg}}." }]);
+    const range = { fromMs: SCENARIO.now - 86_400_000, toMs: SCENARIO.now };
+    const created = await api<{ id: string; narrative: string; fromMs: number; toMs: number }>(
+      "POST",
+      "/reports",
+      range,
+    );
+    expect(created.status).toBe(201);
+    expect(created.data).toMatchObject(range);
+    expect(created.data.narrative).toMatch(/^CPU averaged \d/);
+    expect((await api<{ id: string }[]>("GET", "/reports")).data.map((item) => item.id)).toEqual([
+      created.data.id,
+    ]);
+    expect((await api<{ id: string }>("GET", `/reports/${created.data.id}`)).data.id).toBe(
+      created.data.id,
+    );
+    expect((await api("DELETE", `/reports/${created.data.id}`)).status).toBe(204);
+    expect((await api<unknown[]>("GET", "/reports")).data).toEqual([]);
+    expect((await api("POST", "/reports", { fromMs: 5, toMs: 1 })).status).toBe(400);
+  });
+
+  it("keeps the weekly schedule off until the user turns it on", async () => {
+    const { api } = await startApi([]);
+    expect((await api<{ enabled: boolean }>("GET", "/reports/schedule")).data.enabled).toBe(false);
+    const saved = await api<object>("PUT", "/reports/schedule", {
+      enabled: true,
+      weekday: 5,
+      hour: 18,
+    });
+    expect(saved.data).toEqual({ enabled: true, weekday: 5, hour: 18 });
+    expect(
+      (await api("PUT", "/reports/schedule", { enabled: true, weekday: 9, hour: 1 })).status,
+    ).toBe(400);
+  });
+});

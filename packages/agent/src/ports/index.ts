@@ -13,6 +13,9 @@ import type {
   ModelCall,
   ModelRole,
   ProviderSettings,
+  Report,
+  ReportSchedule,
+  ReportSummary,
   RunEvent,
   RunEventBody,
   RunMode,
@@ -79,6 +82,19 @@ export interface AnomalyStorePort {
   dismiss(id: string): boolean;
   mutedKinds(): AnomalyKind[];
   setMutedKinds(kinds: readonly AnomalyKind[]): void;
+}
+
+/** Saved reports and the weekly schedule. */
+export interface ReportStorePort {
+  save(report: Report): void;
+  list(): ReportSummary[];
+  get(id: string): Report | null;
+  delete(id: string): boolean;
+  schedule(): ReportSchedule;
+  setSchedule(schedule: ReportSchedule): void;
+  /** When the next scheduled report is due, if one has been planned. */
+  nextRunAt(): number | null;
+  setNextRunAt(at: number | null): void;
 }
 
 /** Structured local diagnostics. Never receives secrets or model payloads. */

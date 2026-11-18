@@ -76,6 +76,12 @@ const MIGRATIONS = [
    CREATE INDEX idx_anomaly_subject ON anomaly (kind, subject, started_at);
    CREATE INDEX idx_anomaly_started ON anomaly (started_at);`,
   `ALTER TABLE run ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat';`,
+  `CREATE TABLE report (
+     id TEXT PRIMARY KEY,
+     created_at INTEGER NOT NULL,
+     body TEXT NOT NULL
+   ) STRICT;
+   CREATE INDEX idx_report_created ON report (created_at);`,
 ];
 
 /** Events kept forever so that old conversations still show their answers. */

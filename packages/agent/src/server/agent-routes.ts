@@ -1,12 +1,15 @@
 import {
   createThreadRequestSchema,
+  generateReportRequestSchema,
   isTerminalEvent,
   mutedKindsSchema,
   type ProviderSettings,
   type ProviderStatus,
   type ProviderTestResult,
   providerSettingsSchema,
+  type Report,
   type RunDetail,
+  reportScheduleSchema,
   startRunRequestSchema,
   updateThreadRequestSchema,
 } from "@mac-agent/shared";
@@ -14,7 +17,9 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { z } from "zod";
-import type { AnomalyStorePort, ClockPort, RunStorePort } from "../ports/index.ts";
+import { toAgentError } from "../domain/errors.ts";
+import type { TimeRange } from "../domain/metrics.ts";
+import type { AnomalyStorePort, ClockPort, ReportStorePort, RunStorePort } from "../ports/index.ts";
 import {
   DEFAULT_THREAD_TITLE,
   RunConflictError,
@@ -26,6 +31,9 @@ export interface AgentServices {
   readonly store: RunStorePort;
   readonly runs: RunManager;
   readonly anomalies: AnomalyStorePort;
+  readonly reports: ReportStorePort;
+  /** Builds and saves a report for a range. */
+  readonly generateReport: (range: TimeRange) => Promise<Report>;
   /** Background work due about once a minute (anomaly detection, schedules). */
   readonly tick: () => void;
   readonly clock: ClockPort;
@@ -200,6 +208,46 @@ export function agentRoutes(services: AgentServices): Hono {
 
   app.post("/anomalies/:id/dismiss", (c) =>
     services.anomalies.dismiss(c.req.param("id")) ? c.body(null, 204) : notFound(c),
+  );
+
+  app.get("/reports", (c) => c.json(services.reports.list()));
+
+  app.get("/reports/schedule", (c) => c.json(services.reports.schedule()));
+
+  app.put("/reports/schedule", async (c) => {
+    const request = await body(c, reportScheduleSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    services.reports.setSchedule(request);
+    // The due time is recomputed from the new schedule on the next tick.
+    services.reports.setNextRunAt(null);
+    return c.json(services.reports.schedule());
+  });
+
+  app.post("/reports", async (c) => {
+    const request = await body(c, generateReportRequestSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    if (request.toMs <= request.fromMs) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    try {
+      return c.json(await services.generateReport(request), 201);
+    } catch (error) {
+      const failure = toAgentError(error);
+      return c.json({ error: failure.code, message: failure.message }, 502);
+    }
+  });
+
+  app.get("/reports/:id", (c) => {
+    const report = services.reports.get(c.req.param("id"));
+    return report === null ? notFound(c) : c.json(report);
+  });
+
+  app.delete("/reports/:id", (c) =>
+    services.reports.delete(c.req.param("id")) ? c.body(null, 204) : notFound(c),
   );
 
   app.get("/usage", (c) => {

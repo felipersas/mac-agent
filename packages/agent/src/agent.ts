@@ -3,10 +3,13 @@ import { unusableReason } from "./adapters/langchain-model.ts";
 import type { SqlDriver } from "./adapters/sql/driver.ts";
 import { createSqliteAnomalyStore } from "./adapters/sqlite-anomaly-store.ts";
 import { SqliteCheckpointer } from "./adapters/sqlite-checkpointer.ts";
+import { createSqliteReportStore } from "./adapters/sqlite-report-store.ts";
 import { createSqliteRunStore } from "./adapters/sqlite-run-store.ts";
 import { createAnomalyMonitor } from "./domain/anomalies/monitor.ts";
 import { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
 import type { MachineIdentity } from "./domain/metrics.ts";
+import { generateReport } from "./domain/reports/generate.ts";
+import { createReportScheduler } from "./domain/reports/schedule.ts";
 import { createChatGraph } from "./graphs/chat/graph.ts";
 import { createInvestigationGraph } from "./graphs/investigation/graph.ts";
 import type { ClockPort, LoggerPort, MetricsPort, ModelPort } from "./ports/index.ts";
@@ -67,6 +70,14 @@ export function createAgent(deps: AgentDeps): AgentServices {
     clock: deps.clock,
     logger: deps.logger,
   });
+  const reports = createSqliteReportStore(deps.db);
+  const reportDeps = { metrics: deps.metrics, anomalies, models, clock: deps.clock };
+  const scheduler = createReportScheduler({
+    store: reports,
+    clock: deps.clock,
+    logger: deps.logger,
+    generate: (range) => generateReport(reportDeps, range, "weekly"),
+  });
   const runs = createRunManager({
     graph,
     investigation,
@@ -82,8 +93,15 @@ export function createAgent(deps: AgentDeps): AgentServices {
     store,
     runs,
     anomalies,
+    reports,
+    generateReport: async (range) => {
+      const report = await generateReport(reportDeps, range, "manual");
+      reports.save(report);
+      return report;
+    },
     tick: () => {
       monitor.tick();
+      void scheduler.tick();
     },
     clock: deps.clock,
     providerStatus(): ProviderStatus {

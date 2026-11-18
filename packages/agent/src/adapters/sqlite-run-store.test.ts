@@ -165,6 +165,6 @@ describe("settings and redaction map", () => {
     const db = openNodeDatabase(":memory:");
     migrateAgentDb(db);
     migrateAgentDb(db);
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
   });
 });
