@@ -9,7 +9,7 @@
     "build": "pnpm --filter @mac-agent/agent build:sidecar && pnpm --filter @mac-agent/desktop tauri build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "lint": "biome check .",
+    "lint": "biome check . && node scripts/check-raw-hex.ts",
     "format": "biome check --write .",
     "prepare": "lefthook install"
   },

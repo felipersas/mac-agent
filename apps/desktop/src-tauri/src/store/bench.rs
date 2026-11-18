@@ -139,12 +139,12 @@ fn seeded_thirty_day_history() {
         (
             "30d system CPU series",
             true,
-            Box::new(|| drop(series(NOW - 30 * DAY_MS, system_cpu))) as Box<dyn Fn()>,
+            Box::new(|| drop(series(NOW - 30 * DAY_MS, system_cpu.clone()))) as Box<dyn Fn()>,
         ),
         (
             "30d process CPU series",
             true,
-            Box::new(|| drop(series(NOW - 30 * DAY_MS, process_cpu))),
+            Box::new(|| drop(series(NOW - 30 * DAY_MS, process_cpu.clone()))),
         ),
         (
             "30d top 10 by process (memory)",
@@ -159,7 +159,7 @@ fn seeded_thirty_day_history() {
         (
             "7d system CPU series (1-minute)",
             false,
-            Box::new(|| drop(series(NOW - 7 * DAY_MS, system_cpu))),
+            Box::new(|| drop(series(NOW - 7 * DAY_MS, system_cpu.clone()))),
         ),
         (
             "7d top 10 by app group (1-minute)",
@@ -169,7 +169,7 @@ fn seeded_thirty_day_history() {
         (
             "1h system CPU series (raw)",
             false,
-            Box::new(|| drop(series(NOW - HOUR_MS, system_cpu))),
+            Box::new(|| drop(series(NOW - HOUR_MS, system_cpu.clone()))),
         ),
     ] {
         run(); // warm-up

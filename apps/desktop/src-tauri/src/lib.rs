@@ -4,12 +4,13 @@ pub mod commands;
 pub mod error;
 pub mod sidecar;
 pub mod store;
+pub mod tray;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_specta::Event;
 
 use crate::collector::disk::HomeDiskUsage;
@@ -19,7 +20,7 @@ use crate::collector::power::PmsetPower;
 use crate::collector::sampler::{Collector, CollectorConfig, SlowSampler};
 use crate::collector::system::{Unavailable, process_source, system_source};
 use crate::collector::{Clock, CollectorTimings, DiskUsageSource, SystemClock, collector_channel};
-use crate::commands::{MetricsState, SidecarStateChanged};
+use crate::commands::{MetricsState, SidecarStateChanged, WindowVisibilityChanged};
 use crate::sidecar::{
     CommandSpec, ProcessSpawner, SidecarState, StateSink, Supervisor, SupervisorHandle, Timings,
 };
@@ -39,13 +40,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::retry_sidecar,
             commands::query_series,
             commands::top_consumers,
+            commands::live_snapshot,
             commands::list_login_items,
             commands::disk_usage,
             commands::collection_status,
             commands::set_collection_paused,
             commands::delete_history,
         ])
-        .events(tauri_specta::collect_events![SidecarStateChanged])
+        .events(tauri_specta::collect_events![
+            SidecarStateChanged,
+            WindowVisibilityChanged
+        ])
 }
 
 pub fn export_bindings() -> Result<(), String> {
@@ -149,11 +154,36 @@ fn start_metrics(app: &tauri::App) -> Result<MetricsState, Box<dyn std::error::E
     );
     tauri::async_runtime::spawn(runner.run());
 
+    let mem_total = sysinfo::System::new().map_or(0.0, |mut system| {
+        system.refresh_memory();
+        system.total_memory() as f64
+    });
+
     Ok(MetricsState {
         db_path,
         collector: handle,
         clock,
+        mem_total,
     })
+}
+
+const MAIN_WINDOW: &str = "main";
+
+fn announce_visibility(app: &AppHandle, visible: bool) {
+    if let Err(error) = (WindowVisibilityChanged { visible }).emit(app) {
+        tracing::warn!(%error, "failed to emit window visibility");
+    }
+}
+
+/// Brings the main window back from the menu bar, on the section it was left on.
+fn show_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    announce_visibility(app, true);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -167,6 +197,15 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .invoke_handler(builder.invoke_handler())
+        // Closing the window only hides it: the app keeps collecting from the
+        // menu bar until Quit is chosen.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                announce_visibility(window.app_handle(), false);
+            }
+        })
         .setup(move |app| {
             builder.mount_events(app);
             let (supervisor, handle) = Supervisor::new(
@@ -178,12 +217,18 @@ pub fn run() {
             app.manage(handle);
             tauri::async_runtime::spawn(supervisor.run());
             app.manage(start_metrics(app)?);
+            tray::install(app.handle(), show_main_window)?;
             Ok(())
         })
         .build(tauri::generate_context!());
 
     match app {
         Ok(app) => app.run(|app, event| {
+            // Clicking the Dock icon while the window is hidden.
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show_main_window(app);
+            }
             if let RunEvent::Exit = event {
                 app.state::<SupervisorHandle>().shutdown();
                 // Record a clean `stop`; if this times out the next start

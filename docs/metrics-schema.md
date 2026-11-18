@@ -188,11 +188,11 @@ current list.
 
 Daily sizes of the home folder's top-level folders and their children (depth 2), kept 365 days.
 
-| Column  | Type    | Description                                                                                               |
-| ------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `ts`    | INTEGER | Snapshot time.                                                                                            |
-| `path`  | TEXT    | Folder path.                                                                                              |
-| `bytes` | INTEGER | Allocated size. NULL means unknown: no access (Full Disk Access missing) or the 60-second budget ran out. |
+| Column  | Type    | Description                                                                                                 |
+| ------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `ts`    | INTEGER | Snapshot time.                                                                                              |
+| `path`  | TEXT    | Folder path.                                                                                                |
+| `bytes` | INTEGER | Allocated size. NULL means unknown: no access (Full Disk Access missing) or the scan's time budget ran out. |
 
 ### `power_event`
 

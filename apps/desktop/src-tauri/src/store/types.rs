@@ -122,9 +122,12 @@ pub const SYSTEM_METRICS: [SystemMetric; 9] = [
 pub enum ProcessMetric {
     Cpu,
     Memory,
+    /// `top` energy-impact score. Its maximum is not tracked in rollups, so
+    /// summarized points report the average as the maximum.
+    Energy,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SeriesTarget {
     #[serde(rename_all = "camelCase")]
@@ -134,9 +137,19 @@ pub enum SeriesTarget {
         identity_id: u32,
         metric: ProcessMetric,
     },
+    /// Every process of one application, summed per tick. `app_group` is the
+    /// name `top_consumers` returns when grouping by application.
+    #[serde(rename_all = "camelCase")]
+    App {
+        app_group: String,
+        metric: ProcessMetric,
+    },
+    /// Every recorded process summed per tick, `other` included.
+    #[serde(rename_all = "camelCase")]
+    AllProcesses { metric: ProcessMetric },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesRequest {
     pub target: SeriesTarget,
@@ -289,13 +302,37 @@ pub struct DiskUsageRecord {
     pub path: String,
     pub bytes: Option<f64>,
     pub no_access: bool,
+    /// Size in the snapshot before this one, when it was measured then.
+    pub previous_bytes: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskUsageSnapshot {
     pub ts: Option<f64>,
+    /// Time of the snapshot the deltas compare against.
+    pub previous_ts: Option<f64>,
     pub entries: Vec<DiskUsageRecord>,
+}
+
+/// The most recent system sample, for live gauges and the menu bar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSnapshot {
+    pub ts: f64,
+    pub cpu_pct: Option<f64>,
+    pub mem_used: Option<f64>,
+    /// Installed memory in bytes.
+    pub mem_total: f64,
+    /// 0 normal, 1 warning, 2 critical.
+    pub mem_pressure: Option<u8>,
+    pub swap_used: Option<f64>,
+    pub load1: Option<f64>,
+    pub disk_free: Option<f64>,
+    pub battery_pct: Option<f64>,
+    pub on_ac: Option<bool>,
+    /// 0 nominal, 1 fair, 2 serious, 3 critical.
+    pub thermal_state: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

@@ -1,6 +1,6 @@
 import { healthResponseSchema } from "@mac-agent/shared";
 import { useCallback, useEffect, useState } from "react";
-import { commands, events, type SidecarState } from "../../lib/ipc.ts";
+import { commands, events, type SidecarState } from "@/lib/ipc.ts";
 
 const HEALTH_POLL_MS = 5000;
 

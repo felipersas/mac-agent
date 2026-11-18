@@ -30,7 +30,9 @@ impl Default for CollectorTimings {
             // near 1% of a core; 30s would double it.
             slow: Duration::from_secs(60),
             maintain: Duration::from_secs(60),
-            disk_budget: Duration::from_secs(60),
+            // A full walk takes ~20s on a busy home folder; the margin covers a
+            // loaded machine, since the walk runs at throttled I/O priority.
+            disk_budget: Duration::from_secs(300),
         }
     }
 }

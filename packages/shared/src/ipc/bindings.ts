@@ -21,6 +21,8 @@ export const commands = {
 	querySeries: (request: SeriesRequest, options?: InvokeOptions) => __TAURI_INVOKE<SeriesResponse>("query_series", { request }, options),
 	/**  Highest consumers of a metric over a range, by process or by application. */
 	topConsumers: (request: TopRequest, options?: InvokeOptions) => __TAURI_INVOKE<TopEntry_Serialize[]>("top_consumers", { request }, options),
+	/**  The most recent system sample, or nothing before the first one is recorded. */
+	liveSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<LiveSnapshot_Serialize | null>("live_snapshot", undefined, options),
 	listLoginItems: (options?: InvokeOptions) => __TAURI_INVOKE<LoginItemRecord[]>("list_login_items", undefined, options),
 	diskUsage: (options?: InvokeOptions) => __TAURI_INVOKE<DiskUsageSnapshot_Serialize>("disk_usage", undefined, options),
 	collectionStatus: (options?: InvokeOptions) => __TAURI_INVOKE<CollectionStatus_Serialize>("collection_status", undefined, options),
@@ -33,6 +35,7 @@ export const commands = {
 /** Events */
 export const events = {
 	sidecarStateChanged: makeEvent<SidecarStateChanged, SidecarStateChanged>("sidecar-state-changed"),
+	windowVisibilityChanged: makeEvent<WindowVisibilityChanged, WindowVisibilityChanged>("window-visibility-changed"),
 };
 
 /* Types */
@@ -61,23 +64,31 @@ export type DiskUsageRecord_Deserialize = {
 	path: string,
 	bytes?: number | null,
 	noAccess: boolean,
+	/**  Size in the snapshot before this one, when it was measured then. */
+	previousBytes?: number | null,
 };
 
 export type DiskUsageRecord_Serialize = {
 	path: string,
 	bytes: number | null,
 	noAccess: boolean,
+	/**  Size in the snapshot before this one, when it was measured then. */
+	previousBytes: number | null,
 };
 
 export type DiskUsageSnapshot = DiskUsageSnapshot_Serialize | DiskUsageSnapshot_Deserialize;
 
 export type DiskUsageSnapshot_Deserialize = {
 	ts?: number | null,
+	/**  Time of the snapshot the deltas compare against. */
+	previousTs?: number | null,
 	entries: DiskUsageRecord_Deserialize[],
 };
 
 export type DiskUsageSnapshot_Serialize = {
 	ts: number | null,
+	/**  Time of the snapshot the deltas compare against. */
+	previousTs: number | null,
 	entries: DiskUsageRecord_Serialize[],
 };
 
@@ -99,6 +110,45 @@ export type GapSegment = {
 
 export type GroupBy = "process" | "appGroup";
 
+/**  The most recent system sample, for live gauges and the menu bar. */
+export type LiveSnapshot = LiveSnapshot_Serialize | LiveSnapshot_Deserialize;
+
+/**  The most recent system sample, for live gauges and the menu bar. */
+export type LiveSnapshot_Deserialize = {
+	ts: number | null,
+	cpuPct?: number | null,
+	memUsed?: number | null,
+	/**  Installed memory in bytes. */
+	memTotal: number | null,
+	/**  0 normal, 1 warning, 2 critical. */
+	memPressure?: number | null,
+	swapUsed?: number | null,
+	load1?: number | null,
+	diskFree?: number | null,
+	batteryPct?: number | null,
+	onAc?: boolean | null,
+	/**  0 nominal, 1 fair, 2 serious, 3 critical. */
+	thermalState?: number | null,
+};
+
+/**  The most recent system sample, for live gauges and the menu bar. */
+export type LiveSnapshot_Serialize = {
+	ts: number | null,
+	cpuPct: number | null,
+	memUsed: number | null,
+	/**  Installed memory in bytes. */
+	memTotal: number | null,
+	/**  0 normal, 1 warning, 2 critical. */
+	memPressure: number | null,
+	swapUsed: number | null,
+	load1: number | null,
+	diskFree: number | null,
+	batteryPct: number | null,
+	onAc: boolean | null,
+	/**  0 nominal, 1 fair, 2 serious, 3 critical. */
+	thermalState: number | null,
+};
+
 export type LoginItemKind = "userAgent" | "systemAgent" | "systemDaemon" | "backgroundItem";
 
 export type LoginItemRecord = {
@@ -111,7 +161,12 @@ export type LoginItemRecord = {
 	isNew: boolean,
 };
 
-export type ProcessMetric = "cpu" | "memory";
+export type ProcessMetric = "cpu" | "memory" | 
+/**
+ *  `top` energy-impact score. Its maximum is not tracked in rollups, so
+ *  summarized points report the average as the maximum.
+ */
+"energy";
 
 export type Resolution = "raw" | "minute" | "hour";
 
@@ -134,7 +189,14 @@ export type SeriesResponse = {
 	gaps: GapSegment[],
 };
 
-export type SeriesTarget = { kind: "system"; metric: SystemMetric } | { kind: "process"; identityId: number; metric: ProcessMetric };
+export type SeriesTarget = { kind: "system"; metric: SystemMetric } | { kind: "process"; identityId: number; metric: ProcessMetric } | 
+/**
+ *  Every process of one application, summed per tick. `app_group` is the
+ *  name `top_consumers` returns when grouping by application.
+ */
+{ kind: "app"; appGroup: string; metric: ProcessMetric } | 
+/**  Every recorded process summed per tick, `other` included. */
+{ kind: "allProcesses"; metric: ProcessMetric };
 
 export type SidecarState = "starting" | "ready" | "restarting" | "unavailable";
 
@@ -181,6 +243,14 @@ export type TopRequest = {
 	fromMs: number | null,
 	toMs: number | null,
 	limit: number,
+};
+
+/**
+ *  Emitted when the main window is hidden to the menu bar or shown again, so
+ *  the UI can stop polling while nobody is looking.
+ */
+export type WindowVisibilityChanged = {
+	visible: boolean,
 };
 
 /* Tauri Specta runtime */

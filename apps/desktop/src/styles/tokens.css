@@ -1,0 +1,54 @@
+/*
+ * Design tokens: the only place colors are defined. Tailwind utilities, shadcn
+ * components and ECharts all read these variables (see globals.css and
+ * lib/chart/chart-theme.ts). Values are plain hex so the contrast test can
+ * parse them. Dark is the default theme.
+ */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0f11;
+  --surface-1: #15171a;
+  --surface-2: #1c1f23;
+  --surface-3: #272b31;
+  --border: #2b2f36;
+  --text: #e7e9ee;
+  --text-muted: #9aa1ad;
+  --accent: #8492ff;
+  --accent-fg: #0e0f11;
+  --ok: #3fb950;
+  --warn: #d6a02a;
+  --crit: #ff6b62;
+  --chart-1: #6e9bff;
+  --chart-2: #f2994a;
+  --chart-3: #4fd1a5;
+  --chart-4: #e56bb5;
+  --chart-5: #b28cff;
+  --chart-6: #e5c558;
+  --chart-7: #5cc8e6;
+  --chart-8: #f47067;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface-1: #f7f8fa;
+  --surface-2: #eff1f4;
+  --surface-3: #e3e6eb;
+  --border: #d5d9e0;
+  --text: #16181d;
+  --text-muted: #565e6b;
+  --accent: #4353d6;
+  --accent-fg: #ffffff;
+  --ok: #1a7f37;
+  --warn: #8f5f00;
+  --crit: #cf222e;
+  --chart-1: #2f6fed;
+  --chart-2: #c2570c;
+  --chart-3: #0f8a6a;
+  --chart-4: #c2318b;
+  --chart-5: #7a4fd6;
+  --chart-6: #8a6d00;
+  --chart-7: #0b7ea3;
+  --chart-8: #d1382f;
+}

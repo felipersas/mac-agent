@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::types::{
-    DiskUsageRecord, DiskUsageSnapshot, GapKind, GapSegment, GroupBy, LoginItemKind,
+    DiskUsageRecord, DiskUsageSnapshot, GapKind, GapSegment, GroupBy, LiveSnapshot, LoginItemKind,
     LoginItemRecord, PowerEventKind, ProcessMetric, Resolution, SeriesPoint, SeriesRequest,
     SeriesResponse, SeriesTarget, TopEntry, TopMetric, TopRequest,
 };
@@ -80,22 +80,31 @@ pub fn query_series(
         from: from / step * step,
         to,
         width,
-        id: match request.target {
-            SeriesTarget::System { .. } => 0,
-            SeriesTarget::Process { identity_id, .. } => i64::from(identity_id),
+        id: match &request.target {
+            SeriesTarget::Process { identity_id, .. } => i64::from(*identity_id),
+            _ => 0,
+        },
+        key: match &request.target {
+            SeriesTarget::App { app_group, .. } => app_group.clone(),
+            _ => String::new(),
         },
     };
 
     // (table, per-point average expression, per-point maximum expression, id filter)
-    let (table, avg_expr, max_expr, filter) = match (request.target, resolution) {
+    let (table, avg_expr, max_expr, filter) = match (&request.target, resolution) {
         (SeriesTarget::System { metric }, Resolution::Raw) => {
             let c = metric.column();
-            ("system_sample", c.to_string(), c.to_string(), "")
+            (
+                "system_sample".to_string(),
+                c.to_string(),
+                c.to_string(),
+                "",
+            )
         }
         (SeriesTarget::System { metric }, _) => {
             let c = metric.column();
             (
-                rollup_table(resolution, true),
+                rollup_table(resolution, true).to_string(),
                 format!(
                     "SUM({c}_avg * samples) * 1.0 / NULLIF(SUM(CASE WHEN {c}_avg IS NOT NULL THEN samples END), 0)"
                 ),
@@ -104,28 +113,60 @@ pub fn query_series(
             )
         }
         (SeriesTarget::Process { metric, .. }, Resolution::Raw) => {
-            let c = match metric {
-                ProcessMetric::Cpu => "cpu_pct",
-                ProcessMetric::Memory => "mem_bytes",
-            };
+            let c = raw_process_column(*metric);
             (
-                "process_sample",
+                "process_sample".to_string(),
                 c.to_string(),
                 c.to_string(),
                 "AND identity_id = :id",
             )
         }
         (SeriesTarget::Process { metric, .. }, _) => {
-            let (avg, max) = match metric {
-                ProcessMetric::Cpu => ("cpu_avg", "cpu_max"),
-                ProcessMetric::Memory => ("mem_avg", "mem_max"),
-            };
+            let (sum, max) = rollup_process_columns(*metric);
             (
-                rollup_table(resolution, false),
-                format!("SUM({avg} * samples) * 1.0 / SUM(samples)"),
+                rollup_table(resolution, false).to_string(),
+                format!("SUM({sum}) * 1.0 / SUM(samples)"),
                 format!("MAX({max})"),
                 "AND identity_id = :id",
             )
+        }
+        // Several processes: first sum them per tick (or per rollup bucket),
+        // then treat that sum like a single series.
+        (SeriesTarget::App { metric, .. } | SeriesTarget::AllProcesses { metric }, _) => {
+            let members = match &request.target {
+                SeriesTarget::App { .. } => {
+                    "AND COALESCE(i.app_group, i.name) = :key \
+                     AND NOT (i.exe_path = '' AND i.name = 'other')"
+                }
+                _ => "",
+            };
+            if resolution == Resolution::Raw {
+                let c = raw_process_column(*metric);
+                (
+                    format!(
+                        "(SELECT r.ts AS ts, SUM(r.{c}) AS v FROM process_sample r \
+                         JOIN process_identity i ON i.id = r.identity_id \
+                         WHERE r.ts >= :from AND r.ts < :to {members} GROUP BY r.ts)"
+                    ),
+                    "v".to_string(),
+                    "v".to_string(),
+                    "",
+                )
+            } else {
+                let (sum, max) = rollup_process_columns(*metric);
+                let rollup = rollup_table(resolution, false);
+                (
+                    format!(
+                        "(SELECT r.bucket AS bucket, SUM(r.{sum}) * 1.0 / MAX(r.samples) AS a, \
+                         SUM(r.{max}) AS m, MAX(r.samples) AS samples FROM {rollup} r \
+                         JOIN process_identity i ON i.id = r.identity_id \
+                         WHERE r.bucket >= :from AND r.bucket < :to {members} GROUP BY r.bucket)"
+                    ),
+                    "SUM(a * samples) * 1.0 / SUM(samples)".to_string(),
+                    "MAX(m)".to_string(),
+                    "",
+                )
+            }
         }
     };
 
@@ -171,11 +212,30 @@ pub fn query_series(
     })
 }
 
+fn raw_process_column(metric: ProcessMetric) -> &'static str {
+    match metric {
+        ProcessMetric::Cpu => "cpu_pct",
+        ProcessMetric::Memory => "mem_bytes",
+        ProcessMetric::Energy => "energy",
+    }
+}
+
+/// (sum over the bucket's samples, maximum) for a process rollup row. Both are
+/// expressions over one row, written so they can be prefixed with a table alias.
+fn rollup_process_columns(metric: ProcessMetric) -> (&'static str, &'static str) {
+    match metric {
+        ProcessMetric::Cpu => ("cpu_avg * samples", "cpu_max"),
+        ProcessMetric::Memory => ("mem_avg * samples", "mem_max"),
+        ProcessMetric::Energy => ("energy_sum", "energy_sum / samples"),
+    }
+}
+
 struct Window {
     from: i64,
     to: i64,
     width: i64,
     id: i64,
+    key: String,
 }
 
 /// Runs `sql`, binding only the named parameters it mentions.
@@ -185,7 +245,8 @@ fn query_with_window<T>(
     window: &Window,
     map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
 ) -> StoreResult<Vec<T>> {
-    let candidates: [(&str, &dyn rusqlite::ToSql); 4] = [
+    let candidates: [(&str, &dyn rusqlite::ToSql); 5] = [
+        (":key", &window.key),
         (":from", &window.from),
         (":to", &window.to),
         (":width", &window.width),
@@ -416,32 +477,73 @@ pub fn list_login_items(conn: &Connection) -> StoreResult<Vec<LoginItemRecord>> 
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The latest disk snapshot, each folder paired with its size in the snapshot
+/// before it.
 pub fn latest_disk_usage(conn: &Connection) -> StoreResult<DiskUsageSnapshot> {
     let ts: Option<i64> =
         conn.query_row("SELECT MAX(ts) FROM disk_usage_snapshot", [], |r| r.get(0))?;
     let Some(ts) = ts else {
         return Ok(DiskUsageSnapshot {
             ts: None,
+            previous_ts: None,
             entries: Vec::new(),
         });
     };
+    let previous_ts: Option<i64> = conn.query_row(
+        "SELECT MAX(ts) FROM disk_usage_snapshot WHERE ts < ?1",
+        [ts],
+        |r| r.get(0),
+    )?;
     let mut statement = conn.prepare(
-        "SELECT path, bytes FROM disk_usage_snapshot WHERE ts = ?1 ORDER BY bytes IS NULL, bytes DESC, path",
+        "SELECT c.path, c.bytes, p.bytes FROM disk_usage_snapshot c \
+         LEFT JOIN disk_usage_snapshot p ON p.ts = ?2 AND p.path = c.path \
+         WHERE c.ts = ?1 ORDER BY c.bytes IS NULL, c.bytes DESC, c.path",
     )?;
     let entries = statement
-        .query_map([ts], |row| {
+        .query_map(params![ts, previous_ts], |row| {
             let bytes: Option<i64> = row.get(1)?;
+            let previous: Option<i64> = row.get(2)?;
             Ok(DiskUsageRecord {
                 path: row.get(0)?,
                 bytes: bytes.map(|b| b as f64),
                 no_access: bytes.is_none(),
+                previous_bytes: previous.map(|b| b as f64),
             })
         })?
         .collect::<Result<_, _>>()?;
     Ok(DiskUsageSnapshot {
         ts: Some(ts as f64),
+        previous_ts: previous_ts.map(|t| t as f64),
         entries,
     })
+}
+
+/// The newest system sample; `mem_total` is filled in by the caller.
+pub fn live_snapshot(conn: &Connection) -> StoreResult<Option<LiveSnapshot>> {
+    Ok(conn
+        .query_row(
+            "SELECT ts, cpu_pct, mem_used, mem_pressure, swap_used, load1, disk_free, \
+                    battery_pct, on_ac, thermal_state \
+             FROM system_sample ORDER BY ts DESC LIMIT 1",
+            [],
+            |row| {
+                let int = |index: usize| row.get::<_, Option<i64>>(index);
+                Ok(LiveSnapshot {
+                    ts: row.get::<_, i64>(0)? as f64,
+                    cpu_pct: row.get(1)?,
+                    mem_used: int(2)?.map(|v| v as f64),
+                    mem_total: 0.0,
+                    mem_pressure: int(3)?.map(|v| v.clamp(0, 2) as u8),
+                    swap_used: int(4)?.map(|v| v as f64),
+                    load1: row.get(5)?,
+                    disk_free: int(6)?.map(|v| v as f64),
+                    battery_pct: row.get(7)?,
+                    on_ac: int(8)?.map(|v| v != 0),
+                    thermal_state: int(9)?.map(|v| v.clamp(0, 3) as u8),
+                })
+            },
+        )
+        .optional()?)
 }
 
 pub fn last_sample_ts(conn: &Connection) -> StoreResult<Option<i64>> {
@@ -956,5 +1058,128 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn app_and_total_series_sum_processes_per_tick() {
+        let mut db = temp_writer();
+        let start = NOW - 3 * HOUR_MS;
+        let member = |name: &str, cpu: f64, energy: f64| {
+            let mut row = process_row(name, cpu, 10 * MB);
+            row.identity.app_group = Some("Browser".into());
+            row.energy = Some(energy);
+            row
+        };
+        for n in 0..2160 {
+            let batch = WriteBatch {
+                ts: start + n * 5000,
+                system: Some(system_row(1.0)),
+                processes: vec![
+                    member("browser", 30.0, 2.0),
+                    member("browser-helper", 20.0, 3.0),
+                    process_row("worker", 5.0, MB),
+                ],
+            };
+            db.writer
+                .write_batch(&batch)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        db.writer
+            .maintain(NOW, &Default::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let run = |target: SeriesTarget, from: i64| {
+            let request = SeriesRequest {
+                target,
+                from_ms: from as f64,
+                to_ms: NOW as f64,
+            };
+            query_series(db.writer.conn(), &request, NOW).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let browser_cpu = SeriesTarget::App {
+            app_group: "Browser".into(),
+            metric: ProcessMetric::Cpu,
+        };
+        let total_energy = SeriesTarget::AllProcesses {
+            metric: ProcessMetric::Energy,
+        };
+
+        let raw = run(browser_cpu.clone(), NOW - HOUR_MS);
+        assert_eq!(raw.resolution, Resolution::Raw);
+        assert!(!raw.points.is_empty());
+        assert!(raw.points.iter().all(|p| p.avg == 50.0 && p.max == 50.0));
+
+        let minute = run(browser_cpu, start);
+        assert_eq!(minute.resolution, Resolution::Minute);
+        assert!(!minute.points.is_empty());
+        assert!(
+            minute
+                .points
+                .iter()
+                .all(|p| (p.avg - 50.0).abs() < 1e-9 && p.max == 50.0)
+        );
+
+        for from in [NOW - HOUR_MS, start] {
+            let energy = run(total_energy.clone(), from);
+            assert!(!energy.points.is_empty());
+            assert!(energy.points.iter().all(|p| (p.avg - 5.0).abs() < 1e-9));
+        }
+    }
+
+    #[test]
+    fn disk_usage_reports_the_previous_snapshot_for_deltas() {
+        use crate::store::types::DiskEntry;
+        let mut db = temp_writer();
+        let entry = |path: &str, bytes: Option<u64>| DiskEntry {
+            path: path.into(),
+            bytes,
+        };
+        db.writer
+            .write_disk_usage(1_000, &[entry("/h/a", Some(100)), entry("/h/b", None)])
+            .unwrap_or_else(|e| panic!("{e}"));
+        db.writer
+            .write_disk_usage(
+                2_000,
+                &[
+                    entry("/h/a", Some(250)),
+                    entry("/h/b", Some(7)),
+                    entry("/h/new", Some(1)),
+                ],
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        let snapshot = latest_disk_usage(db.writer.conn()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(snapshot.previous_ts, Some(1_000.0));
+        let previous = |path: &str| {
+            snapshot
+                .entries
+                .iter()
+                .find(|e| e.path == path)
+                .and_then(|e| e.previous_bytes)
+        };
+        assert_eq!(previous("/h/a"), Some(100.0));
+        assert_eq!(previous("/h/b"), None);
+        assert_eq!(previous("/h/new"), None);
+    }
+
+    #[test]
+    fn live_snapshot_is_the_newest_sample() {
+        let mut db = temp_writer();
+        assert_eq!(live_snapshot(db.writer.conn()).unwrap_or_default(), None);
+        for (ts, cpu) in [(NOW - 5000, 10.0), (NOW, 42.0)] {
+            let batch = WriteBatch {
+                ts,
+                system: Some(system_row(cpu)),
+                processes: vec![],
+            };
+            db.writer
+                .write_batch(&batch)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let live = live_snapshot(db.writer.conn())
+            .unwrap_or_default()
+            .unwrap_or_else(|| panic!("no snapshot"));
+        assert_eq!(live.ts, NOW as f64);
+        assert_eq!(live.cpu_pct, Some(42.0));
+        assert_eq!(live.mem_pressure, Some(0));
+        assert_eq!(live.battery_pct, None);
     }
 }

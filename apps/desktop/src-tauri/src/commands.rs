@@ -13,6 +13,14 @@ pub struct SidecarStateChanged {
     pub state: SidecarState,
 }
 
+/// Emitted when the main window is hidden to the menu bar or shown again, so
+/// the UI can stop polling while nobody is looking.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowVisibilityChanged {
+    pub visible: bool,
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn app_version() -> String {
@@ -46,8 +54,8 @@ use std::sync::Arc;
 
 use crate::collector::{Clock, CollectorHandle};
 use crate::store::types::{
-    CollectionStatus, DiskUsageSnapshot, LoginItemRecord, SeriesRequest, SeriesResponse, TopEntry,
-    TopRequest,
+    CollectionStatus, DiskUsageSnapshot, GroupBy, LiveSnapshot, LoginItemRecord, SeriesRequest,
+    SeriesResponse, TopEntry, TopMetric, TopRequest,
 };
 use crate::store::{StoreResult, db_size_bytes, open_read_only, query};
 
@@ -56,9 +64,40 @@ pub struct MetricsState {
     pub db_path: PathBuf,
     pub collector: CollectorHandle,
     pub clock: Arc<dyn Clock>,
+    /// Installed memory in bytes.
+    pub mem_total: f64,
 }
 
+/// "Right now" for rankings: the last few samples, so one tick's noise is smoothed.
+const NOW_WINDOW_MS: i64 = 15_000;
+
 impl MetricsState {
+    pub async fn live(&self) -> AppResult<Option<LiveSnapshot>> {
+        let mem_total = self.mem_total;
+        self.read(move |conn, _| {
+            Ok(query::live_snapshot(conn)?.map(|snapshot| LiveSnapshot {
+                mem_total,
+                ..snapshot
+            }))
+        })
+        .await
+    }
+
+    /// Applications using the most CPU right now.
+    pub async fn top_now(&self, limit: u32) -> AppResult<Vec<TopEntry>> {
+        self.read(move |conn, now| {
+            let request = TopRequest {
+                metric: TopMetric::Cpu,
+                group_by: GroupBy::AppGroup,
+                from_ms: (now - NOW_WINDOW_MS) as f64,
+                to_ms: (now + 1) as f64,
+                limit,
+            };
+            query::top_consumers(conn, &request, now)
+        })
+        .await
+    }
+
     pub async fn status(&self) -> AppResult<CollectionStatus> {
         let last_sample_ts = self
             .read(|conn, _| query::last_sample_ts(conn))
@@ -113,6 +152,13 @@ pub async fn top_consumers(
     state
         .read(move |conn, now| query::top_consumers(conn, &request, now))
         .await
+}
+
+/// The most recent system sample, or nothing before the first one is recorded.
+#[tauri::command]
+#[specta::specta]
+pub async fn live_snapshot(state: State<'_, MetricsState>) -> AppResult<Option<LiveSnapshot>> {
+    state.live().await
 }
 
 #[tauri::command]
@@ -191,6 +237,7 @@ mod tests {
                 db_path,
                 collector,
                 clock,
+                mem_total: 16e9,
             },
         )
     }

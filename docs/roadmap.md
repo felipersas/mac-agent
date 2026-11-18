@@ -50,8 +50,7 @@ expected to be revised (via `/opsx:update`) once the earlier ones land.
 - **Disk scan skips consent-gated folders** (Desktop, Documents, Downloads, Pictures,
   Music, Movies, cloud storage, other apps' containers, Mail, Messages). They are stored
   as "no access". Change 9 lifts this per folder after the user grants permission.
-- **The 60s disk budget does not finish on a large home directory**, and the walk order is
-  fixed, so the same folders stay unknown. Rotate the order or resume from the last
-  position before the disk view is built in change 3.
+- **The disk scan now completes in ~20s** once consent-gated folders are skipped; the
+  budget was raised to 5 min.
 - **7-day top consumers by app group takes ~160 ms** on seeded data; add a per-app rollup
   if the dashboard polls it.
