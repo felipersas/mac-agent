@@ -42,14 +42,14 @@ drivers outside `adapters/` and `main.ts`.
 
 ### Ports
 
-| Port           | What it gives the agent                                   | Real adapter         | Fake                              |
-| -------------- | --------------------------------------------------------- | -------------------- | --------------------------------- |
-| `MetricsPort`  | Recorded history: series, rankings, snapshots (read-only) | `sqlite-metrics`     | `fakes/fake-metrics` over a built history |
-| `SystemPort`   | Machine identity, for redaction                           | `macos-system`       | `fakes/fake-ports`                |
-| `ClockPort`    | Now and the user's time zone                              | `system-clock`       | `fakes/fake-ports`                |
-| `ModelPort`    | A LangChain chat model per role (`fast`, `reasoning`)     | `langchain-model`    | `fakes/scripted-model`            |
-| `RunStorePort` | Threads, runs, events, model calls, settings (`agent.db`) | `sqlite-run-store`   | the same adapter on `:memory:`    |
-| `LoggerPort`   | Local structured diagnostics                              | `file-logger`        | `silentLogger`                    |
+| Port           | What it gives the agent                                   | Real adapter       | Fake                                      |
+| -------------- | --------------------------------------------------------- | ------------------ | ----------------------------------------- |
+| `MetricsPort`  | Recorded history: series, rankings, snapshots (read-only) | `sqlite-metrics`   | `fakes/fake-metrics` over a built history |
+| `SystemPort`   | Machine identity, for redaction                           | `macos-system`     | `fakes/fake-ports`                        |
+| `ClockPort`    | Now and the user's time zone                              | `system-clock`     | `fakes/fake-ports`                        |
+| `ModelPort`    | A LangChain chat model per role (`fast`, `reasoning`)     | `langchain-model`  | `fakes/scripted-model`                    |
+| `RunStorePort` | Threads, runs, events, model calls, settings (`agent.db`) | `sqlite-run-store` | the same adapter on `:memory:`            |
+| `LoggerPort`   | Local structured diagnostics                              | `file-logger`      | `silentLogger`                            |
 
 `ActionPort` (approved-actions) and `MemoryPort` (baseline-memory) are added by the changes
 that introduce them. `MetricsPort` has one contract suite (`test/metrics-contract.test.ts`)
@@ -68,12 +68,12 @@ stateDiagram-v2
   finalize --> [*]
 ```
 
-| Node       | Does                                                                                          |
-| ---------- | --------------------------------------------------------------------------------------------- |
-| `prepare`  | Resets per-run state; drops tool calls a cancelled or failed run left without results.         |
-| `agent`    | Calls the model with the tools bound, streaming text; records the exact payload and usage.    |
-| `tools`    | Runs each call through the ports, redacts the result, wraps it as data, assigns `ev_N`.       |
-| `finalize` | Restores placeholders, links citations, flags uncited figures, attaches chart specs.          |
+| Node       | Does                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| `prepare`  | Resets per-run state; drops tool calls a cancelled or failed run left without results.     |
+| `agent`    | Calls the model with the tools bound, streaming text; records the exact payload and usage. |
+| `tools`    | Runs each call through the ports, redacts the result, wraps it as data, assigns `ev_N`.    |
+| `finalize` | Restores placeholders, links citations, flags uncited figures, attaches chart specs.       |
 
 State: the messages reducer plus `used` (budget), `stop`, `charts`, `answer`,
 `evidenceCount`. Budgets (8 model calls, 12 tool calls, 60k tokens) end the loop with a
