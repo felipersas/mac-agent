@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ANTHROPIC, agentApi, agentState, resetAgent } from "../../../test/agent-mock.ts";
 import { commands, resetIpc } from "../../../test/ipc-mock.ts";
 import { renderApp } from "../../../test/render-app.tsx";
-import { ANSWER, RUN_BODIES, runEvents } from "../../../test/run-fixtures.ts";
+import {
+  ANSWER,
+  INVESTIGATION_BODIES,
+  INVESTIGATION_RESULT,
+  RUN_BODIES,
+  runEvents,
+} from "../../../test/run-fixtures.ts";
 import { useChatStore } from "./store.ts";
 
 vi.mock("@/lib/ipc.ts", async (original) => ({
@@ -29,6 +35,7 @@ function run(id: string, status: RunSummary["status"], input = QUESTION): RunSum
     id,
     threadId: "t1",
     input,
+    mode: "chat",
     status,
     startedAt: 1000,
     finishedAt: status === "running" ? null : 4000,
@@ -37,7 +44,7 @@ function run(id: string, status: RunSummary["status"], input = QUESTION): RunSum
 }
 
 function exchange(patch: Partial<Exchange> & { run: RunSummary }): Exchange {
-  return { answer: null, failure: null, budgetExhausted: null, ...patch };
+  return { answer: null, failure: null, budgetExhausted: null, investigation: null, ...patch };
 }
 
 function setup(exchanges: Exchange[] = []) {
@@ -206,6 +213,52 @@ describe("answers", () => {
     await user.click(screen.getByRole("link", { name: "Open in History" }));
     expect(history.location.pathname).toBe("/history");
     expect(history.location.search).toBe(`?from=${chart.fromMs}&to=${chart.toMs}`);
+  });
+});
+
+describe("investigations", () => {
+  it("starts an investigation from the composer", async () => {
+    setup();
+    const user = userEvent.setup();
+    renderApp("/chat?thread=t1");
+    await user.type(await screen.findByLabelText("Message"), "why was it slow?");
+    await user.click(screen.getByRole("button", { name: "Investigate" }));
+    expect(agentApi.startRun).toHaveBeenCalledWith("t1", "why was it slow?", "investigate");
+  });
+
+  it("shows a saved investigation: plan, findings, what was ruled out, and advice", async () => {
+    const answer = {
+      ...ANSWER,
+      text: INVESTIGATION_RESULT.conclusion.summary,
+      citations: [{ evidenceId: "ev_1", known: true }],
+    };
+    setup([
+      exchange({
+        run: { ...run("r1", "finished"), mode: "investigate" },
+        answer,
+        investigation: INVESTIGATION_RESULT,
+      }),
+    ]);
+    agentState.events = { r1: runEvents("r1", INVESTIGATION_BODIES) };
+    const user = userEvent.setup();
+    renderApp("/chat?thread=t1");
+    const view = await screen.findByRole("region", { name: "Investigation" });
+    expect(within(view).getByText("Likely cause: rustc (high confidence)")).toBeInTheDocument();
+    const aspects = within(view).getByRole("list", { name: "Aspects examined" });
+    expect(within(aspects).getByText("memory (could not be examined)")).toBeInTheDocument();
+    expect(within(view).getByText("rustc averaged 133% of a core.")).toBeInTheDocument();
+    expect(within(view).getByText("Google Chrome")).toBeInTheDocument();
+    expect(
+      within(view).getByText("What you could do (nothing is done for you)"),
+    ).toBeInTheDocument();
+    expect(within(view).getByText("Limit build parallelism")).toBeInTheDocument();
+
+    // Evidence in the findings table opens the tool result, in its branch's lane.
+    await user.click(within(view).getByRole("button", { name: "Evidence 1" }));
+    const panel = await screen.findByRole("complementary", { name: "Run steps" });
+    const lane = await within(panel).findByRole("region", { name: "Branch: cpu" });
+    expect(within(lane).getByText("top_consumers")).toBeInTheDocument();
+    expect(within(panel).getByRole("region", { name: "Branch: memory" })).toBeInTheDocument();
   });
 });
 

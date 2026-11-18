@@ -11,6 +11,11 @@ export interface ScriptStep {
   readonly usage?: { inputTokens: number; outputTokens: number };
   /** Thrown instead of replying, to simulate a provider failure. */
   readonly error?: Error;
+  /**
+   * Only answer a call whose messages contain this text. Parallel branches
+   * reach the model in no fixed order, so each takes the reply meant for it.
+   */
+  readonly match?: string;
   /** Wait before replying; aborting during the wait rejects like a real provider. */
   readonly delayMs?: number;
 }
@@ -70,7 +75,11 @@ export class ScriptedChatModel extends BaseChatModel {
     signal: AbortSignal | undefined,
   ): Promise<ScriptStep> {
     this.calls.push({ messages, tools: this.tools });
-    const step = this.script.shift();
+    const text = messages.map((message) => JSON.stringify(message.content)).join("\n");
+    const index = this.script.findIndex(
+      (candidate) => candidate.match === undefined || text.includes(candidate.match),
+    );
+    const step = index === -1 ? undefined : this.script.splice(index, 1)[0];
     if (step === undefined) {
       throw new Error("The scripted model has no more replies.");
     }

@@ -15,6 +15,7 @@ import type {
   ProviderSettings,
   RunEvent,
   RunEventBody,
+  RunMode,
   RunStatus,
   RunSummary,
   Thread,
@@ -118,6 +119,9 @@ export interface RedactionEntry {
   readonly value: string;
 }
 
+/** An event body, optionally tagged with the parallel branch that produced it. */
+export type BranchedEvent = RunEventBody & { readonly branch?: string };
+
 /** Durable state of threads and runs (`agent.db`). */
 export interface RunStorePort {
   createThread(title: string): Thread;
@@ -127,7 +131,7 @@ export interface RunStorePort {
   /** Removes the thread with its runs, events, model calls and redaction map. */
   deleteThread(id: string): boolean;
 
-  createRun(threadId: string, input: string): RunSummary;
+  createRun(threadId: string, input: string, mode?: RunMode): RunSummary;
   getRun(id: string): RunSummary | null;
   listRuns(threadId: string): RunSummary[];
   activeRun(threadId: string): RunSummary | null;
@@ -136,7 +140,7 @@ export interface RunStorePort {
   failInterruptedRuns(): number;
 
   /** Appends an event, assigning the next sequence number. */
-  appendEvent(runId: string, body: RunEventBody): RunEvent;
+  appendEvent(runId: string, body: BranchedEvent): RunEvent;
   eventsAfter(runId: string, seq: number): RunEvent[];
 
   recordModelCall(call: NewModelCall): string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runEvents } from "../../../test/run-fixtures.ts";
-import { currentStep, emptyRun, reduceRun } from "./run-view.ts";
+import { INVESTIGATION_BODIES, runEvents } from "../../../test/run-fixtures.ts";
+import { branchesOf, currentStep, emptyRun, reduceRun } from "./run-view.ts";
 
 const EVENTS = runEvents("run_1");
 const replay = (count: number) => EVENTS.slice(0, count).reduce(reduceRun, emptyRun("run_1"));
@@ -70,5 +70,34 @@ describe("reduceRun", () => {
       usage: { provider: "ollama", model: "q", inputTokens: 1, outputTokens: 1, costUsd: null },
     };
     expect(reduceRun(base, at(local)).costUsd).toBeNull();
+  });
+});
+
+describe("reduceRun: investigation", () => {
+  const events = runEvents("run_2", INVESTIGATION_BODIES);
+  const at = (count: number) => events.slice(0, count).reduce(reduceRun, emptyRun("run_2"));
+
+  it("shows the plan as soon as triage produces it", () => {
+    expect(at(3).plan.map((aspect) => aspect.id)).toEqual(["cpu", "memory"]);
+  });
+
+  it("keeps parallel branches apart, each with its own steps and tools", () => {
+    const mid = at(13);
+    expect(branchesOf(mid)).toEqual([null, "cpu", "memory"]);
+    const lane = (branch: string) => mid.steps.filter((step) => step.branch === branch);
+    // Both branches are in progress at the same time.
+    expect(lane("cpu").some((step) => step.durationMs === null)).toBe(true);
+    expect(lane("memory").some((step) => step.durationMs === null)).toBe(true);
+    expect(mid.tools).toEqual([expect.objectContaining({ branch: "cpu", evidenceId: "ev_1" })]);
+    // A step ending in one branch does not close the same step of another.
+    expect(lane("memory").find((step) => step.name === "agent")?.durationMs).toBeNull();
+    expect(lane("cpu").find((step) => step.name === "agent")?.durationMs).toBe(500);
+  });
+
+  it("ends with the stored investigation", () => {
+    const done = at(events.length);
+    expect(done.status).toBe("finished");
+    expect(done.investigation?.conclusion.cause).toBe("rustc");
+    expect(done.answer?.text).toContain("[ev_1]");
   });
 });

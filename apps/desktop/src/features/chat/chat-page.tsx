@@ -81,6 +81,7 @@ function Conversation({ threadId }: { threadId: string }) {
         running={running !== undefined}
         disabled={unusable || ask.isPending}
         onAsk={ask.mutate}
+        onInvestigate={(input) => ask.mutate({ input, mode: "investigate" })}
         onStop={() => {
           if (running !== undefined) {
             void agentApi.cancelRun(running.run.id);

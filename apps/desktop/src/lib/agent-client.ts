@@ -3,12 +3,15 @@
  * Rust core on every call, because the sidecar gets new ones when it restarts.
  */
 import {
+  type Anomaly,
+  type AnomalyKind,
   type Exchange,
   type ProviderSettings,
   type ProviderStatus,
   type ProviderTestResult,
   type RunDetail,
   type RunEvent,
+  type RunMode,
   runEventSchema,
   type Thread,
   type UsageReport,
@@ -60,8 +63,16 @@ export const agentApi = {
   renameThread: (id: string, title: string) => json<Thread>(`/threads/${id}`, "PATCH", { title }),
   deleteThread: (id: string) => json<void>(`/threads/${id}`, "DELETE"),
   exchanges: (threadId: string) => json<Exchange[]>(`/threads/${threadId}/exchanges`),
-  startRun: (threadId: string, input: string) =>
-    json<{ runId: string }>(`/threads/${threadId}/runs`, "POST", { input }),
+  startRun: (threadId: string, input: string, mode: RunMode = "chat") =>
+    json<{ runId: string }>(`/threads/${threadId}/runs`, "POST", { input, mode }),
+  anomalies: (options: { open?: boolean; dismissed?: boolean } = {}) =>
+    json<Anomaly[]>(
+      `/anomalies?open=${options.open === true ? 1 : 0}&dismissed=${options.dismissed === true ? 1 : 0}`,
+    ),
+  dismissAnomaly: (id: string) => json<void>(`/anomalies/${id}/dismiss`, "POST"),
+  mutedAnomalyKinds: () => json<{ kinds: AnomalyKind[] }>("/anomalies/muted"),
+  muteAnomalyKinds: (kinds: AnomalyKind[]) =>
+    json<{ kinds: AnomalyKind[] }>("/anomalies/muted", "PUT", { kinds }),
   cancelRun: (runId: string) => json<{ cancelled: boolean }>(`/runs/${runId}/cancel`, "POST"),
   runDetail: (runId: string) => json<RunDetail>(`/runs/${runId}`),
   providerStatus: () => json<ProviderStatus>("/provider"),

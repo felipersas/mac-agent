@@ -10,7 +10,7 @@ import {
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { Annotation, END, MessagesAnnotation, START, StateGraph } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
-import type { Answer, BudgetKind, ChartSpec, RunEventBody, StepName } from "@mac-agent/shared";
+import type { Answer, BudgetKind, ChartSpec, StepName } from "@mac-agent/shared";
 import { z } from "zod";
 import {
   BUDGET_NOTES,
@@ -23,7 +23,7 @@ import { buildAnswer } from "../../domain/citations.ts";
 import { estimateCost } from "../../domain/pricing.ts";
 import { createStreamRestorer, type Redactor, wrapMachineData } from "../../domain/redaction.ts";
 import { formatLocal } from "../../domain/time-range.ts";
-import type { ClockPort, ModelPort, RunStorePort } from "../../ports/index.ts";
+import type { BranchedEvent, ClockPort, ModelPort, RunStorePort } from "../../ports/index.ts";
 import { chatSystemPrompt } from "../../prompts/chat/v1.ts";
 import {
   type AgentTool,
@@ -36,7 +36,7 @@ import {
 /** What one run brings to the graph, passed in `config.configurable.runtime`. */
 export interface RunRuntime {
   readonly runId: string;
-  readonly emit: (event: RunEventBody) => void;
+  readonly emit: (event: BranchedEvent) => void;
   /** The thread's redactor: nothing machine-derived reaches a model without it. */
   readonly redactor: Redactor;
   readonly toolContext: ToolContext;

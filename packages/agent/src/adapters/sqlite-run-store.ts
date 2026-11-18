@@ -75,11 +75,14 @@ const MIGRATIONS = [
    ) STRICT;
    CREATE INDEX idx_anomaly_subject ON anomaly (kind, subject, started_at);
    CREATE INDEX idx_anomaly_started ON anomaly (started_at);`,
+  `ALTER TABLE run ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat';`,
 ];
 
 /** Events kept forever so that old conversations still show their answers. */
 const DURABLE_EVENTS = [
   "run.started",
+  "plan.created",
+  "investigation.completed",
   "message.completed",
   "run.finished",
   "run.failed",
@@ -133,6 +136,7 @@ export function createSqliteRunStore(db: SqlDriver, clock: ClockPort): RunStoreP
     id: String(row.id),
     threadId: String(row.thread_id),
     input: String(row.input),
+    mode: String(row.mode) as RunSummary["mode"],
     status: String(row.status) as RunStatus,
     startedAt: Number(row.started_at),
     finishedAt: row.finished_at === null ? null : Number(row.finished_at),
@@ -170,17 +174,25 @@ export function createSqliteRunStore(db: SqlDriver, clock: ClockPort): RunStoreP
       return true;
     },
 
-    createRun(threadId, input) {
+    createRun(threadId, input, mode = "chat") {
       const now = clock.now();
       const id = `run_${randomUUID()}`;
       db.transaction(() => {
-        run("INSERT INTO run VALUES (?, ?, ?, 'running', ?, NULL)", id, threadId, input, now);
+        run(
+          "INSERT INTO run (id, thread_id, input, status, started_at, mode) VALUES (?, ?, ?, 'running', ?, ?)",
+          id,
+          threadId,
+          input,
+          now,
+          mode,
+        );
         run("UPDATE thread SET updated_at = ? WHERE id = ?", now, threadId);
       });
       return {
         id,
         threadId,
         input,
+        mode,
         status: "running",
         startedAt: now,
         finishedAt: null,

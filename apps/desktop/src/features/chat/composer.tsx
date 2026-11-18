@@ -18,6 +18,8 @@ export function Composer(props: {
   running: boolean;
   disabled: boolean;
   onAsk: (input: string) => void;
+  /** Starts a multi-branch investigation instead of a chat answer. */
+  onInvestigate?: (input: string) => void;
   onStop: () => void;
 }) {
   const [text, setText] = useState("");
@@ -56,9 +58,26 @@ export function Composer(props: {
             Stop
           </Button>
         ) : (
-          <Button type="submit" size="sm" disabled={props.disabled || text.trim() === ""}>
-            Send
-          </Button>
+          <span className="flex flex-col gap-1">
+            <Button type="submit" size="sm" disabled={props.disabled || text.trim() === ""}>
+              Send
+            </Button>
+            {props.onInvestigate === undefined ? null : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                title="Examines several aspects in parallel. Slower and costs more than a chat answer."
+                disabled={props.disabled || text.trim() === ""}
+                onClick={() => {
+                  props.onInvestigate?.(text.trim());
+                  setText("");
+                }}
+              >
+                Investigate
+              </Button>
+            )}
+          </span>
         )}
       </div>
       <p className="text-text-muted text-xs">{destinationNote(props.provider)}</p>

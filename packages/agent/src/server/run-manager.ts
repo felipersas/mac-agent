@@ -1,12 +1,14 @@
-import { HumanMessage } from "@langchain/core/messages";
-import type { Exchange, RunEvent, RunEventBody, RunSummary } from "@mac-agent/shared";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import type { Exchange, RunEvent, RunMode, RunSummary } from "@mac-agent/shared";
 import { isTerminalEvent } from "@mac-agent/shared";
 import { isAbortError, toAgentError } from "../domain/errors.ts";
 import type { MachineIdentity } from "../domain/metrics.ts";
 import { createRedactor } from "../domain/redaction.ts";
 import type { ChatGraph, RunRuntime } from "../graphs/chat/graph.ts";
+import type { InvestigationGraph } from "../graphs/investigation/graph.ts";
 import type {
   AnomalyStorePort,
+  BranchedEvent,
   ClockPort,
   LoggerPort,
   MetricsPort,
@@ -25,6 +27,7 @@ export class RunConflictError extends Error {
 
 export interface RunManagerDeps {
   readonly graph: ChatGraph;
+  readonly investigation: InvestigationGraph;
   readonly store: RunStorePort;
   readonly metrics: MetricsPort;
   readonly anomalies: AnomalyStorePort;
@@ -35,7 +38,7 @@ export interface RunManagerDeps {
 
 export interface RunManager {
   /** Starts a run; throws `RunConflictError` if the thread already has one. */
-  start(threadId: string, input: string): RunSummary;
+  start(threadId: string, input: string, mode?: RunMode): RunSummary;
   /** Asks a run to stop. False when it is not running. */
   cancel(runId: string): boolean;
   /**
@@ -63,7 +66,7 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
   const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const listeners = new Map<string, Set<(event: RunEvent) => void>>();
 
-  function emit(runId: string, body: RunEventBody): void {
+  function emit(runId: string, body: BranchedEvent): void {
     const event = store.appendEvent(runId, body);
     for (const listener of listeners.get(runId) ?? []) {
       listener(event);
@@ -85,14 +88,52 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
         nextChartId: () => `${run.id}_chart_${++charts}`,
       },
     };
+    const thread = { configurable: { thread_id: run.threadId } };
     try {
       emit(run.id, { type: "run.started", input: run.input });
-      const state = await deps.graph.invoke(
-        { messages: [new HumanMessage(run.input)] },
-        { configurable: { thread_id: run.threadId, runtime }, signal, recursionLimit: 60 },
-      );
+      let budgetExhausted: Exchange["budgetExhausted"] = null;
+      if (run.mode === "investigate") {
+        // Evidence ids keep counting from where the conversation left off.
+        const before = (await deps.graph.getState(thread)).values.evidenceCount ?? 0;
+        let evidence = before;
+        const state = await deps.investigation.invoke(
+          { question: run.input },
+          {
+            configurable: {
+              runtime: {
+                ...runtime,
+                nextEvidenceId: () => `ev_${++evidence}`,
+                evidenceCount: () => evidence,
+              },
+            },
+            signal,
+            recursionLimit: 60,
+          },
+        );
+        // The conversation remembers the question and the conclusion, so a
+        // follow-up in chat can refer to them.
+        await deps.graph.updateState(
+          thread,
+          {
+            messages: [
+              new HumanMessage(run.input),
+              new AIMessage(
+                state.conclusion?.summary ?? "The investigation reached no conclusion.",
+              ),
+            ],
+            evidenceCount: evidence,
+          },
+          "finalize",
+        );
+      } else {
+        const state = await deps.graph.invoke(
+          { messages: [new HumanMessage(run.input)] },
+          { configurable: { ...thread.configurable, runtime }, signal, recursionLimit: 60 },
+        );
+        budgetExhausted = state.stop;
+      }
       store.finishRun(run.id, "finished");
-      emit(run.id, { type: "run.finished", budgetExhausted: state.stop });
+      emit(run.id, { type: "run.finished", budgetExhausted });
     } catch (error) {
       if (signal.aborted || isAbortError(error)) {
         store.finishRun(run.id, "cancelled");
@@ -107,7 +148,7 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
   }
 
   return {
-    start(threadId, input) {
+    start(threadId, input, mode = "chat") {
       if (store.activeRun(threadId) !== null) {
         throw new RunConflictError();
       }
@@ -115,7 +156,7 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
       if (thread?.title === DEFAULT_THREAD_TITLE) {
         store.renameThread(threadId, titleFrom(input));
       }
-      const run = store.createRun(threadId, input);
+      const run = store.createRun(threadId, input, mode);
       const controller = new AbortController();
       const done = execute(run, controller.signal)
         .catch((error) => logger.error("run crashed", { runId: run.id, cause: String(error) }))
@@ -163,10 +204,18 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
 /** A thread's exchanges, rebuilt from the stored events of its runs. */
 export function threadHistory(store: RunStorePort, threadId: string): Exchange[] {
   return store.listRuns(threadId).map((run) => {
-    const exchange: Exchange = { run, answer: null, failure: null, budgetExhausted: null };
+    const exchange: Exchange = {
+      run,
+      answer: null,
+      failure: null,
+      budgetExhausted: null,
+      investigation: null,
+    };
     for (const event of store.eventsAfter(run.id, 0)) {
       if (event.type === "message.completed") {
         exchange.answer = event.answer;
+      } else if (event.type === "investigation.completed") {
+        exchange.investigation = event.investigation;
       } else if (event.type === "run.failed") {
         exchange.failure = { code: event.code, message: event.message };
       } else if (event.type === "run.finished") {

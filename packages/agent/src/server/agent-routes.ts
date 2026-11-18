@@ -97,7 +97,7 @@ export function agentRoutes(services: AgentServices): Hono {
       return request;
     }
     try {
-      return c.json({ runId: runs.start(id, request.input).id }, 201);
+      return c.json({ runId: runs.start(id, request.input, request.mode).id }, 201);
     } catch (error) {
       if (error instanceof RunConflictError) {
         return c.json({ error: "run_active", message: error.message }, 409);

@@ -1,7 +1,9 @@
 import type {
   Answer,
+  Aspect,
   BudgetKind,
   FailureCode,
+  Investigation,
   RunEvent,
   RunStatus,
   StepName,
@@ -12,10 +14,13 @@ export interface StepView {
   readonly name: StepName;
   readonly startedAt: number;
   readonly durationMs: number | null;
+  /** The parallel branch of an investigation, or null for the main line. */
+  readonly branch: string | null;
 }
 
 export interface ToolView {
   readonly callId: string;
+  readonly branch: string | null;
   readonly tool: string;
   readonly input: unknown;
   readonly evidenceId: string | null;
@@ -36,6 +41,9 @@ export interface RunView {
   readonly steps: readonly StepView[];
   readonly tools: readonly ToolView[];
   readonly answer: Answer | null;
+  /** The plan of an investigation, as soon as triage produced it. */
+  readonly plan: readonly Aspect[];
+  readonly investigation: Investigation | null;
   readonly failure: { readonly code: FailureCode; readonly message: string } | null;
   readonly budgetExhausted: BudgetKind | null;
   readonly inputTokens: number;
@@ -43,6 +51,21 @@ export interface RunView {
   /** Null while any call of the run has an unknown price. */
   readonly costUsd: number | null;
   readonly modelCalls: number;
+}
+
+function closeStep(
+  steps: readonly StepView[],
+  name: StepName,
+  branch: string | null,
+  durationMs: number,
+): StepView[] {
+  let index = -1;
+  steps.forEach((step, position) => {
+    if (step.name === name && step.branch === branch && step.durationMs === null) {
+      index = position;
+    }
+  });
+  return steps.map((step, position) => (position === index ? { ...step, durationMs } : step));
 }
 
 export function emptyRun(runId: string): RunView {
@@ -56,6 +79,8 @@ export function emptyRun(runId: string): RunView {
     steps: [],
     tools: [],
     answer: null,
+    plan: [],
+    investigation: null,
     failure: null,
     budgetExhausted: null,
     inputTokens: 0,
@@ -65,12 +90,23 @@ export function emptyRun(runId: string): RunView {
   };
 }
 
-/** The step in progress, if any. */
+/** The most recent step still in progress, if any. */
 export function currentStep(run: RunView): StepName | null {
-  const last = run.steps.at(-1);
-  return run.status === "running" && last !== undefined && last.durationMs === null
-    ? last.name
-    : null;
+  if (run.status !== "running") {
+    return null;
+  }
+  return [...run.steps].reverse().find((step) => step.durationMs === null)?.name ?? null;
+}
+
+/** Branch names in order of first appearance; the main line (null) comes first. */
+export function branchesOf(run: RunView): (string | null)[] {
+  const seen: (string | null)[] = [null];
+  for (const item of [...run.steps, ...run.tools]) {
+    if (!seen.includes(item.branch)) {
+      seen.push(item.branch);
+    }
+  }
+  return seen;
 }
 
 /**
@@ -82,6 +118,7 @@ export function reduceRun(run: RunView, event: RunEvent): RunView {
     return run;
   }
   const next = { ...run, lastSeq: event.seq };
+  const branch = event.branch ?? null;
   switch (event.type) {
     case "run.started":
       return { ...next, startedAt: event.ts };
@@ -89,15 +126,14 @@ export function reduceRun(run: RunView, event: RunEvent): RunView {
       return {
         ...next,
         // A new model turn replaces what the previous one said before calling tools.
-        draft: event.step === "agent" ? "" : next.draft,
-        steps: [...next.steps, { name: event.step, startedAt: event.ts, durationMs: null }],
+        draft: event.step === "agent" && branch === null ? "" : next.draft,
+        steps: [...next.steps, { name: event.step, startedAt: event.ts, durationMs: null, branch }],
       };
     case "step.finished":
       return {
         ...next,
-        steps: next.steps.map((step, index) =>
-          index === next.steps.length - 1 ? { ...step, durationMs: event.durationMs } : step,
-        ),
+        // Branches interleave: close the latest open step of this name and branch.
+        steps: closeStep(next.steps, event.step, branch, event.durationMs),
       };
     case "tool.called":
       return {
@@ -106,6 +142,7 @@ export function reduceRun(run: RunView, event: RunEvent): RunView {
           ...next.tools,
           {
             callId: event.callId,
+            branch,
             tool: event.tool,
             input: event.input,
             evidenceId: null,
@@ -134,6 +171,10 @@ export function reduceRun(run: RunView, event: RunEvent): RunView {
       return { ...next, draft: next.draft + event.text };
     case "message.completed":
       return { ...next, answer: event.answer };
+    case "plan.created":
+      return { ...next, plan: event.plan };
+    case "investigation.completed":
+      return { ...next, investigation: event.investigation, plan: event.investigation.plan };
     case "usage":
       return {
         ...next,

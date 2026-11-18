@@ -76,9 +76,81 @@ export const failureCodeSchema = z.enum([
 ]);
 export type FailureCode = z.infer<typeof failureCodeSchema>;
 
+// ---- Investigations ----------------------------------------------------------
+
+/** What an investigation can look into; each runs as its own parallel branch. */
+export const aspectIdSchema = z.enum(["cpu", "memory", "energy", "disk", "startup"]);
+export type AspectId = z.infer<typeof aspectIdSchema>;
+
+export const aspectSchema = z.object({
+  id: aspectIdSchema,
+  /** What this branch should find out, written by triage. */
+  brief: z.string().min(1).max(400),
+});
+export type Aspect = z.infer<typeof aspectSchema>;
+
+export const findingSchema = z.object({
+  aspect: aspectIdSchema,
+  /** One factual statement about the machine. */
+  claim: z.string().min(1).max(400),
+  /** Tool results that support it; a finding without any is discarded. */
+  evidenceIds: z.array(z.string()).min(1),
+  /** The application or thing it is about, when there is one. */
+  subject: z.string().max(120).nullable(),
+});
+export type Finding = z.infer<typeof findingSchema>;
+
+export const recommendationSchema = z.object({
+  title: z.string().min(1).max(120),
+  why: z.string().min(1).max(400),
+  expectedEffect: z.string().min(1).max(300),
+  risk: z.enum(["none", "low", "medium"]),
+});
+export type Recommendation = z.infer<typeof recommendationSchema>;
+
+export const conclusionSchema = z.object({
+  /** The most likely cause, or null when the evidence does not support one. */
+  cause: z.string().max(200).nullable(),
+  confidence: z.enum(["low", "medium", "high"]),
+  /** Markdown for the user, with `[ev_N]` citations. */
+  summary: z.string().min(1),
+  /** Things that looked suspicious and were ruled out, with the reason. */
+  ruledOut: z.array(z.object({ subject: z.string(), reason: z.string() })),
+  /** What could not be determined. */
+  unknowns: z.array(z.string()),
+  /** Advice only: nothing here is ever executed. */
+  recommendations: z.array(recommendationSchema),
+});
+export type Conclusion = z.infer<typeof conclusionSchema>;
+
+export const aspectStatusSchema = z.enum(["done", "failed"]);
+export type AspectStatus = z.infer<typeof aspectStatusSchema>;
+
+/** A finished investigation, as stored and shown again later. */
+export const investigationSchema = z.object({
+  focus: z.string(),
+  plan: z.array(aspectSchema),
+  aspectStatus: z.record(z.string(), aspectStatusSchema),
+  findings: z.array(findingSchema),
+  conclusion: conclusionSchema,
+  rounds: z.number().int().positive(),
+});
+export type Investigation = z.infer<typeof investigationSchema>;
+
+export const runModeSchema = z.enum(["chat", "investigate"]);
+export type RunMode = z.infer<typeof runModeSchema>;
+
 // ---- Events ---------------------------------------------------------------
 
-const stepSchema = z.enum(["prepare", "agent", "tools", "finalize"]);
+const stepSchema = z.enum([
+  "prepare",
+  "agent",
+  "tools",
+  "finalize",
+  "triage",
+  "investigate",
+  "synthesize",
+]);
 export type StepName = z.infer<typeof stepSchema>;
 
 const eventBodySchema = z.discriminatedUnion("type", [
@@ -102,6 +174,8 @@ const eventBodySchema = z.discriminatedUnion("type", [
     durationMs: z.number(),
   }),
   z.object({ type: z.literal("message.delta"), text: z.string() }),
+  z.object({ type: z.literal("plan.created"), focus: z.string(), plan: z.array(aspectSchema) }),
+  z.object({ type: z.literal("investigation.completed"), investigation: investigationSchema }),
   z.object({ type: z.literal("message.completed"), answer: answerSchema }),
   z.object({ type: z.literal("usage"), modelCallId: z.string(), usage: usageSchema }),
   z.object({
@@ -119,6 +193,8 @@ const envelopeSchema = z.object({
   /** Position in the run's stream, starting at 1; also the SSE event id. */
   seq: z.number().int().positive(),
   ts: z.number(),
+  /** The parallel branch (an aspect) the event belongs to, when there is one. */
+  branch: z.string().optional(),
 });
 
 export const runEventSchema = z.intersection(envelopeSchema, eventBodySchema);
@@ -146,7 +222,11 @@ export const updateThreadRequestSchema = z.object({ title: z.string().min(1).max
 export const runStatusSchema = z.enum(["running", "finished", "failed", "cancelled"]);
 export type RunStatus = z.infer<typeof runStatusSchema>;
 
-export const startRunRequestSchema = z.object({ input: z.string().min(1).max(8000) });
+export const startRunRequestSchema = z.object({
+  input: z.string().min(1).max(8000),
+  /** `investigate` runs the multi-branch investigation instead of a chat answer. */
+  mode: runModeSchema.default("chat"),
+});
 export const startRunResponseSchema = z.object({ runId: z.string() });
 
 export const runTotalsSchema = z.object({
@@ -161,6 +241,7 @@ export const runSummarySchema = z.object({
   id: z.string(),
   threadId: z.string(),
   input: z.string(),
+  mode: runModeSchema,
   status: runStatusSchema,
   startedAt: z.number(),
   finishedAt: z.number().nullable(),
@@ -185,6 +266,8 @@ export const exchangeSchema = z.object({
   answer: answerSchema.nullable(),
   failure: z.object({ code: failureCodeSchema, message: z.string() }).nullable(),
   budgetExhausted: budgetKindSchema.nullable(),
+  /** Set when the run was an investigation. */
+  investigation: investigationSchema.nullable(),
 });
 export type Exchange = z.infer<typeof exchangeSchema>;
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils.ts";
 import { AnswerChart } from "./answer-chart.tsx";
 import { AnswerText } from "./answer-text.tsx";
+import { InvestigationView } from "./investigation-view.tsx";
 import { useRunStream } from "./queries.ts";
 import { currentStep } from "./run-view.ts";
 import { useChatStore } from "./store.ts";
@@ -15,6 +16,9 @@ const STEP_LABELS = {
   agent: "Thinking",
   tools: "Reading the recorded history",
   finalize: "Writing the answer",
+  triage: "Planning the investigation",
+  investigate: "Examining in parallel",
+  synthesize: "Drawing the conclusion",
 } as const;
 
 export const CONTINUE_PROMPT = "Continue from where you left off.";
@@ -42,6 +46,7 @@ export function ExchangeView(props: {
   const [showUsage, setShowUsage] = useState(false);
 
   const answer = props.exchange.answer ?? live?.answer ?? null;
+  const investigation = props.exchange.investigation ?? live?.investigation ?? null;
   const draft = answer === null ? (live?.draft ?? "") : "";
   const step = live === undefined ? null : currentStep(live);
   const tokens = run.totals.inputTokens + run.totals.outputTokens;
@@ -61,6 +66,14 @@ export function ExchangeView(props: {
         />
       ) : draft !== "" ? (
         <AnswerText text={draft} />
+      ) : null}
+      {investigation === null ? null : (
+        <InvestigationView investigation={investigation} onCite={(id) => trace(run.id, id)} />
+      )}
+      {investigation === null && live !== undefined && live.plan.length > 0 ? (
+        <p className="text-text-muted text-xs">
+          Examining: {live.plan.map((aspect) => aspect.id).join(", ")}
+        </p>
       ) : null}
       {answer?.charts.map((chart) => (
         <AnswerChart key={chart.id} spec={chart} />

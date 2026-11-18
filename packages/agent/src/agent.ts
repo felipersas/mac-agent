@@ -8,6 +8,7 @@ import { createAnomalyMonitor } from "./domain/anomalies/monitor.ts";
 import { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
 import type { MachineIdentity } from "./domain/metrics.ts";
 import { createChatGraph } from "./graphs/chat/graph.ts";
+import { createInvestigationGraph } from "./graphs/investigation/graph.ts";
 import type { ClockPort, LoggerPort, MetricsPort, ModelPort } from "./ports/index.ts";
 import type { AgentServices } from "./server/agent-routes.ts";
 import { testProvider } from "./server/provider-test.ts";
@@ -44,8 +45,15 @@ export function createAgent(deps: AgentDeps): AgentServices {
   store.expire(deps.clock.now() - PAYLOAD_RETENTION_MS);
 
   const checkpointer = new SqliteCheckpointer(deps.db);
+  const models = deps.models(store);
+  const investigation = createInvestigationGraph({
+    models,
+    store,
+    clock: deps.clock,
+    tools: INSPECTION_TOOLS,
+  });
   const graph = createChatGraph({
-    models: deps.models(store),
+    models,
     store,
     clock: deps.clock,
     tools: INSPECTION_TOOLS,
@@ -61,6 +69,7 @@ export function createAgent(deps: AgentDeps): AgentServices {
   });
   const runs = createRunManager({
     graph,
+    investigation,
     store,
     metrics: deps.metrics,
     anomalies,

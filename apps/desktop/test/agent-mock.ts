@@ -67,7 +67,9 @@ export const agentApi = {
     agentState.threads = agentState.threads.filter((thread) => thread.id !== id);
   }),
   exchanges: vi.fn(async (threadId: string) => agentState.exchanges[threadId] ?? []),
-  startRun: vi.fn(async (_threadId: string, _input: string) => ({ runId: "run_new" })),
+  startRun: vi.fn(async (_threadId: string, _input: string, _mode?: string) => ({
+    runId: "run_new",
+  })),
   cancelRun: vi.fn(async (_runId: string) => ({ cancelled: true })),
   runDetail: vi.fn(async (_runId: string) => {
     if (agentState.detail === null) {

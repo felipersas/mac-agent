@@ -1,4 +1,4 @@
-import type { RunEvent } from "@mac-agent/shared";
+import type { RunEvent, RunMode } from "@mac-agent/shared";
 import { isTerminalEvent } from "@mac-agent/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -54,7 +54,10 @@ export function useDeleteThread() {
 export function useAsk(threadId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: string) => agentApi.startRun(threadId, input),
+    mutationFn: (ask: string | { input: string; mode: RunMode }) =>
+      typeof ask === "string"
+        ? agentApi.startRun(threadId, ask)
+        : agentApi.startRun(threadId, ask.input, ask.mode),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["chat"] }),
   });
 }

@@ -11,7 +11,7 @@ import {
 import { formatDuration } from "@/lib/format.ts";
 import { cn } from "@/lib/utils.ts";
 import { useRunDetail, useRunStream } from "./queries.ts";
-import { currentStep, type RunView, type ToolView } from "./run-view.ts";
+import { branchesOf, type RunView, type ToolView } from "./run-view.ts";
 import { useChatStore } from "./store.ts";
 
 const STEP_LABELS = {
@@ -19,6 +19,9 @@ const STEP_LABELS = {
   agent: "Model",
   tools: "Tools",
   finalize: "Finalize",
+  triage: "Plan",
+  investigate: "Examine",
+  synthesize: "Conclude",
 } as const;
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2);
@@ -129,48 +132,53 @@ export function TracePanel({ runId, threadId }: { runId: string; threadId: strin
       </aside>
     );
   }
-  const active = currentStep(run);
   return (
     <aside
       aria-label="Run steps"
       className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l p-3"
     >
-      <section className="flex flex-col gap-1">
-        <h2 className="font-medium text-text-muted text-xs uppercase tracking-wide">Steps</h2>
-        <ol className="flex flex-col gap-0.5">
-          {run.steps.map((step, index) => {
-            const current = active !== null && index === run.steps.length - 1;
-            return (
-              <li
-                // biome-ignore lint/suspicious/noArrayIndexKey: steps are append-only.
-                key={index}
-                aria-current={current ? "step" : undefined}
-                className={cn(
-                  "flex h-6 items-center justify-between rounded-sm px-2",
-                  current && "bg-surface-3 font-medium",
-                )}
-              >
-                <span>{STEP_LABELS[step.name]}</span>
-                <span className="text-text-muted text-xs" data-metric>
-                  {step.durationMs === null ? "running…" : formatDuration(step.durationMs)}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      </section>
-
-      <section className="flex flex-col gap-1">
-        <h2 className="font-medium text-text-muted text-xs uppercase tracking-wide">Tool calls</h2>
-        {run.tools.length === 0 ? <p className="text-text-muted">No tool was called.</p> : null}
-        {run.tools.map((tool) => (
-          <ToolCard
-            key={tool.callId}
-            tool={tool}
-            focused={tool.evidenceId !== null && tool.evidenceId === focused}
-          />
-        ))}
-      </section>
+      {/* One lane per parallel branch of an investigation; a chat run has one. */}
+      {branchesOf(run).map((branch) => {
+        const steps = run.steps.filter((step) => step.branch === branch);
+        const tools = run.tools.filter((tool) => tool.branch === branch);
+        const title = branch === null ? "Steps" : `Branch: ${branch}`;
+        return (
+          <section key={branch ?? "main"} aria-label={title} className="flex flex-col gap-1">
+            <h2 className="font-medium text-text-muted text-xs uppercase tracking-wide">{title}</h2>
+            <ol className="flex flex-col gap-0.5">
+              {steps.map((step, index) => {
+                const current = run.status === "running" && step.durationMs === null;
+                return (
+                  <li
+                    // biome-ignore lint/suspicious/noArrayIndexKey: steps are append-only.
+                    key={index}
+                    aria-current={current ? "step" : undefined}
+                    className={cn(
+                      "flex h-6 items-center justify-between rounded-sm px-2",
+                      current && "bg-surface-3 font-medium",
+                    )}
+                  >
+                    <span>{STEP_LABELS[step.name]}</span>
+                    <span className="text-text-muted text-xs" data-metric>
+                      {step.durationMs === null ? "running…" : formatDuration(step.durationMs)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+            {tools.map((tool) => (
+              <ToolCard
+                key={tool.callId}
+                tool={tool}
+                focused={tool.evidenceId !== null && tool.evidenceId === focused}
+              />
+            ))}
+            {branch === null && run.tools.length === 0 ? (
+              <p className="text-text-muted">No tool was called.</p>
+            ) : null}
+          </section>
+        );
+      })}
 
       <section className="flex flex-col gap-1">
         <h2 className="font-medium text-text-muted text-xs uppercase tracking-wide">Usage</h2>
