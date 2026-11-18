@@ -94,3 +94,38 @@ Every tool result crosses the thread's `Redactor` on its way into a `ToolMessage
 (ADR 0005). The model sees `/Users/<user_1>/...`, `--token=<secret_1>`; the user sees real
 values. The payload of every model call is stored as sent and shown under "Inspect what
 was sent".
+
+### Investigation graph
+
+A second graph, run when the user asks to investigate (run mode `investigate`). It shares
+tools, redaction and the event vocabulary with chat; events carry a `branch` so the trace
+shows one lane per parallel branch.
+
+```mermaid
+stateDiagram-v2
+  [*] --> triage
+  triage --> investigate: Send, one per aspect
+  investigate --> synthesize: all branches done
+  synthesize --> investigate: one follow-up at most
+  synthesize --> finalize
+  finalize --> [*]
+```
+
+| Node          | Does                                                                                                                                                                                                        |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `triage`      | Reasoning model, structured output: the focus and one to three aspects with a brief each. Receives the anomalies the detectors already found.                                                               |
+| `investigate` | One parallel branch per aspect. Invokes the worker subgraph (`think` and `act` in a loop, then `report`) on the fast model with that aspect's tools. A failure is recorded in `aspectStatus`, never thrown. |
+| `synthesize`  | Reasoning model, structured output: cause or an explicit no-cause, confidence, what was ruled out, unknowns, advice, and an optional follow-up. Skipped without a model call when there are no findings.    |
+| `finalize`    | Restores placeholders and emits the investigation and the answer.                                                                                                                                           |
+
+Reducers do the fan-in: `findings` appends and deduplicates, `aspectStatus` merges, `used`
+sums. Structured output is a tool the model is asked to call, validated with zod, with one
+correction; forcing it through `tool_choice` is rejected by current models.
+
+### Anomalies and reports
+
+Neither is an agent loop (ADR 0006). Detectors (`domain/anomalies`) are pure functions run
+once a minute over `MetricsPort`; anomalies live in `agent.db` with open, update, close and
+reopen logic. A report (`domain/reports`) is a pipeline: `collectFacts` (code), a narrative
+in which every figure is a `{{fact:id}}` placeholder (model, or a template without one),
+validation and substitution (code).

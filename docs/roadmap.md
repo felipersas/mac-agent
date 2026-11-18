@@ -82,3 +82,29 @@ expected to be revised (via `/opsx:update`) once the earlier ones land.
   ask for the login password when a debug build reads a key saved by an earlier one.
 - **Not done: task 9.2**, the five reference questions against a hosted and a local model
   (`docs/chat-baseline.md`). It needs real keys; the eval harness can absorb it.
+
+### From `investigation-reports` (for changes 7, 8 and 9)
+
+Done: anomaly detection, the investigation graph and reports. **Not done, still open in
+its `tasks.md`:**
+
+- **The whole log-analysis track (2.x)**: `LogPort`, the `log show` adapter, the template
+  miner, baselines and the two log tools. Investigations therefore have no logs aspect.
+- **Notifications and the tray badge (1.6)**: muting a kind is stored, but nothing is
+  notified yet. History chart markers and an anomaly detail view (1.7) are also missing.
+- **Routing from chat (3.9)**: there is no classifier node. The user starts an
+  investigation explicitly (the Investigate button, or from an anomaly), which avoids a
+  model call on every chat message. The automatic trigger (3.10) is not implemented.
+- **`correlate_window` (3.8)**, the eval registration and comparison with chat (3.12),
+  model-chosen charts (4.2), HTML/PDF export (4.7), the faithfulness grader (4.8).
+
+Notes for later changes:
+
+- **Recommendations come from `synthesize`**, not a separate `recommend` node, to save a
+  model call. They are advice only; `approved-actions` adds the `actionIntent`.
+- **The weekly report is off by default**, because a scheduled report spends tokens.
+- **Evidence ids in an investigation come from the runtime**, not graph state, because
+  parallel branches need unique ids; they continue the conversation's count.
+- **Detector thresholds are fixed** (`DEFAULT_DETECTORS`). Their false positives on the
+  eval suite are recorded in `docs/evals.md`; `baseline-memory` is meant to remove them.
+- **Opening `metrics.db` read-only needs its `-wal` and `-shm` files** next to it.
