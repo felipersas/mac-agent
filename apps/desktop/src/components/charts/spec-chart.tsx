@@ -62,14 +62,14 @@ export function plotFor(spec: ChartSpec): Plot {
 }
 
 /**
- * A chart the agent asked for. Only the spec came from the model; the values
- * are read here from the recorded history.
+ * A chart described by a spec (from an answer or a report). The spec says
+ * what to plot; the values are read here from the recorded history.
  */
-export function AnswerChart({ spec }: { spec: ChartSpec }) {
+export function SpecChart({ spec }: { spec: ChartSpec }) {
   const plot = useMemo(() => plotFor(spec), [spec]);
   const range = useMemo(() => ({ fromMs: spec.fromMs, toMs: spec.toMs }), [spec.fromMs, spec.toMs]);
   const series = useQuery({
-    queryKey: ["chat", "chart", spec.id, plot.target, range],
+    queryKey: ["chart", spec.id, plot.target, range],
     queryFn: async () =>
       toSeriesData(
         await commands.querySeries({ target: plot.target, fromMs: range.fromMs, toMs: range.toMs }),

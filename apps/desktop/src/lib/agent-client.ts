@@ -9,6 +9,9 @@ import {
   type ProviderSettings,
   type ProviderStatus,
   type ProviderTestResult,
+  type Report,
+  type ReportSchedule,
+  type ReportSummary,
   type RunDetail,
   type RunEvent,
   type RunMode,
@@ -80,6 +83,14 @@ export const agentApi = {
   testProvider: (settings: ProviderSettings) =>
     json<ProviderTestResult>("/providers/test", "POST", settings),
   usage: () => json<UsageReport>("/usage"),
+  reports: () => json<ReportSummary[]>("/reports"),
+  report: (id: string) => json<Report>(`/reports/${id}`),
+  generateReport: (range: { fromMs: number; toMs: number }) =>
+    json<Report>("/reports", "POST", range),
+  deleteReport: (id: string) => json<void>(`/reports/${id}`, "DELETE"),
+  reportSchedule: () => json<ReportSchedule>("/reports/schedule"),
+  saveReportSchedule: (schedule: ReportSchedule) =>
+    json<ReportSchedule>("/reports/schedule", "PUT", schedule),
 
   /**
    * Reads a run's events to the end: stored ones first, then live ones.

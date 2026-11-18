@@ -1,10 +1,10 @@
 import type { Exchange } from "@mac-agent/shared";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { SpecChart } from "@/components/charts/spec-chart.tsx";
 import { SeverityLabel } from "@/components/state.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils.ts";
-import { AnswerChart } from "./answer-chart.tsx";
 import { AnswerText } from "./answer-text.tsx";
 import { InvestigationView } from "./investigation-view.tsx";
 import { useRunStream } from "./queries.ts";
@@ -76,7 +76,7 @@ export function ExchangeView(props: {
         </p>
       ) : null}
       {answer?.charts.map((chart) => (
-        <AnswerChart key={chart.id} spec={chart} />
+        <SpecChart key={chart.id} spec={chart} />
       ))}
 
       {running ? (

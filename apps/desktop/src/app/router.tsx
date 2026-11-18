@@ -10,6 +10,8 @@ import { HistoryPage } from "@/features/history/history-page.tsx";
 import { parseHistorySearch } from "@/features/history/search.ts";
 import { OverviewPage } from "@/features/overview/overview-page.tsx";
 import { PlaceholderPage } from "@/features/placeholders/placeholder-page.tsx";
+import { ReportsPage } from "@/features/reports/reports-page.tsx";
+import { parseReportsSearch } from "@/features/reports/search.ts";
 import { SettingsPage } from "@/features/settings/settings-page.tsx";
 import { Shell } from "./shell.tsx";
 
@@ -39,12 +41,8 @@ const chatRoute = createRoute({
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reports",
-  component: () => (
-    <PlaceholderPage
-      title="Reports"
-      description="Investigations and scheduled reports with charts will be listed here."
-    />
-  ),
+  validateSearch: parseReportsSearch,
+  component: ReportsPage,
 });
 
 const actionsRoute = createRoute({

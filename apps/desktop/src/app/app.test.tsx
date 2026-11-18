@@ -41,15 +41,15 @@ describe("navigation", () => {
     expect(nav().getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
   });
 
-  it.each([
-    ["/reports", "Reports"],
-    ["/actions", "Actions"],
-  ])("%s explains that the section is not available yet", async (path, title) => {
-    renderApp(path);
-    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
-    expect(screen.getByText(`${title} is not available yet`)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
+  it.each([["/actions", "Actions"]])(
+    "%s explains that the section is not available yet",
+    async (path, title) => {
+      renderApp(path);
+      expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+      expect(screen.getByText(`${title} is not available yet`)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
   it("jumps to a section and to a range preset with the keyboard", async () => {
     const user = userEvent.setup();
