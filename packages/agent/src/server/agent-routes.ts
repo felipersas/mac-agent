@@ -1,0 +1,200 @@
+import {
+  createThreadRequestSchema,
+  isTerminalEvent,
+  type ProviderSettings,
+  type ProviderStatus,
+  type ProviderTestResult,
+  providerSettingsSchema,
+  type RunDetail,
+  startRunRequestSchema,
+  updateThreadRequestSchema,
+} from "@mac-agent/shared";
+import type { Context } from "hono";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import type { z } from "zod";
+import type { ClockPort, RunStorePort } from "../ports/index.ts";
+import {
+  DEFAULT_THREAD_TITLE,
+  RunConflictError,
+  type RunManager,
+  threadHistory,
+} from "./run-manager.ts";
+
+export interface AgentServices {
+  readonly store: RunStorePort;
+  readonly runs: RunManager;
+  readonly clock: ClockPort;
+  readonly providerStatus: () => ProviderStatus;
+  readonly testProvider: (settings: ProviderSettings) => Promise<ProviderTestResult>;
+  /** Removes a thread's graph checkpoints. */
+  readonly forgetThread: (threadId: string) => Promise<void>;
+}
+
+const DAY_MS = 86_400_000;
+
+async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T | Response> {
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  return parsed.success ? parsed.data : c.json({ error: "invalid_request" }, 400);
+}
+
+const notFound = (c: Context) => c.json({ error: "not_found" }, 404);
+
+/** The run API: threads, runs, the event stream, usage and provider settings. */
+export function agentRoutes(services: AgentServices): Hono {
+  const { store, runs } = services;
+  const app = new Hono();
+
+  app.get("/threads", (c) => c.json(store.listThreads()));
+
+  app.post("/threads", async (c) => {
+    const request = await body(c, createThreadRequestSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    return c.json(store.createThread(request.title ?? DEFAULT_THREAD_TITLE), 201);
+  });
+
+  app.patch("/threads/:id", async (c) => {
+    const request = await body(c, updateThreadRequestSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    const thread = store.renameThread(c.req.param("id"), request.title);
+    return thread === null ? notFound(c) : c.json(thread);
+  });
+
+  app.delete("/threads/:id", async (c) => {
+    const id = c.req.param("id");
+    const running = store.activeRun(id);
+    if (running !== null) {
+      runs.cancel(running.id);
+      await runs.settled(running.id);
+    }
+    if (!store.deleteThread(id)) {
+      return notFound(c);
+    }
+    await services.forgetThread(id);
+    return c.body(null, 204);
+  });
+
+  app.get("/threads/:id/exchanges", (c) => {
+    const id = c.req.param("id");
+    return store.getThread(id) === null ? notFound(c) : c.json(threadHistory(store, id));
+  });
+
+  app.post("/threads/:id/runs", async (c) => {
+    const id = c.req.param("id");
+    if (store.getThread(id) === null) {
+      return notFound(c);
+    }
+    const request = await body(c, startRunRequestSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    try {
+      return c.json({ runId: runs.start(id, request.input).id }, 201);
+    } catch (error) {
+      if (error instanceof RunConflictError) {
+        return c.json({ error: "run_active", message: error.message }, 409);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/runs/:id", (c) => {
+    const run = store.getRun(c.req.param("id"));
+    if (run === null) {
+      return notFound(c);
+    }
+    const detail: RunDetail = { ...run, modelCalls: store.modelCalls(run.id) };
+    return c.json(detail);
+  });
+
+  app.post("/runs/:id/cancel", (c) => {
+    const id = c.req.param("id");
+    if (store.getRun(id) === null) {
+      return notFound(c);
+    }
+    return c.json({ cancelled: runs.cancel(id) });
+  });
+
+  app.get("/runs/:id/events", (c) => {
+    const id = c.req.param("id");
+    if (store.getRun(id) === null) {
+      return notFound(c);
+    }
+    // A reconnecting client says which event it saw last and gets the rest.
+    const after = Number(c.req.header("Last-Event-ID") ?? c.req.query("after") ?? 0);
+    return streamSSE(c, async (stream) => {
+      const queue: Parameters<Parameters<RunManager["subscribe"]>[2]>[0][] = [];
+      let wake = () => {};
+      let closed = false;
+      const unsubscribe = runs.subscribe(id, Number.isFinite(after) ? after : 0, (event) => {
+        queue.push(event);
+        wake();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        wake();
+      });
+      try {
+        while (!closed) {
+          const event = queue.shift();
+          if (event === undefined) {
+            // Nothing left and the run is over: this subscriber joined after the end.
+            if (store.getRun(id)?.status !== "running") {
+              break;
+            }
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+              setTimeout(resolve, 1000);
+            });
+            continue;
+          }
+          await stream.writeSSE({
+            id: String(event.seq),
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+          if (isTerminalEvent(event)) {
+            break;
+          }
+        }
+      } finally {
+        unsubscribe();
+      }
+    });
+  });
+
+  app.get("/usage", (c) => {
+    const now = services.clock.now();
+    const from = Number(c.req.query("from") ?? now - 30 * DAY_MS);
+    const to = Number(c.req.query("to") ?? now + 1);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    return c.json(store.usageReport({ fromMs: from, toMs: to }));
+  });
+
+  app.get("/provider", (c) => c.json(services.providerStatus()));
+
+  app.put("/provider", async (c) => {
+    const request = await body(c, providerSettingsSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    store.setProviderSettings(request);
+    return c.json(services.providerStatus());
+  });
+
+  app.post("/providers/test", async (c) => {
+    const request = await body(c, providerSettingsSchema);
+    if (request instanceof Response) {
+      return request;
+    }
+    return c.json(await services.testProvider(request));
+  });
+
+  return app;
+}

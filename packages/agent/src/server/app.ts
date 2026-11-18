@@ -1,5 +1,6 @@
 import type { HealthResponse } from "@mac-agent/shared";
 import { Hono } from "hono";
+import { type AgentServices, agentRoutes } from "./agent-routes.ts";
 import { bearerAuth, originGuard } from "./auth.ts";
 
 export interface AppDeps {
@@ -8,6 +9,8 @@ export interface AppDeps {
   readonly version: string;
   readonly now: () => number;
   readonly startedAt: number;
+  /** The run API; absent until the agent is wired in. */
+  readonly agent?: AgentServices;
 }
 
 export function createApp(deps: AppDeps): Hono {
@@ -25,6 +28,10 @@ export function createApp(deps: AppDeps): Hono {
     };
     return c.json(body);
   });
+
+  if (deps.agent !== undefined) {
+    app.route("/", agentRoutes(deps.agent));
+  }
 
   return app;
 }

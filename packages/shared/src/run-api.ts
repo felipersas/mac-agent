@@ -179,6 +179,15 @@ export const modelCallSchema = z.object({
 });
 export type ModelCall = z.infer<typeof modelCallSchema>;
 
+/** One exchange of a conversation: what was asked and how the run ended. */
+export const exchangeSchema = z.object({
+  run: runSummarySchema,
+  answer: answerSchema.nullable(),
+  failure: z.object({ code: failureCodeSchema, message: z.string() }).nullable(),
+  budgetExhausted: budgetKindSchema.nullable(),
+});
+export type Exchange = z.infer<typeof exchangeSchema>;
+
 export const runDetailSchema = runSummarySchema.extend({
   modelCalls: z.array(modelCallSchema),
 });

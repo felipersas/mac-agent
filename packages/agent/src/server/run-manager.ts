@@ -1,0 +1,172 @@
+import { HumanMessage } from "@langchain/core/messages";
+import type { Exchange, RunEvent, RunEventBody, RunSummary } from "@mac-agent/shared";
+import { isTerminalEvent } from "@mac-agent/shared";
+import { isAbortError, toAgentError } from "../domain/errors.ts";
+import type { MachineIdentity } from "../domain/metrics.ts";
+import { createRedactor } from "../domain/redaction.ts";
+import type { ChatGraph, RunRuntime } from "../graphs/chat/graph.ts";
+import type { ClockPort, LoggerPort, MetricsPort, RunStorePort } from "../ports/index.ts";
+
+export const DEFAULT_THREAD_TITLE = "New conversation";
+const TITLE_LENGTH = 60;
+
+export class RunConflictError extends Error {
+  constructor() {
+    super("This conversation already has an answer in progress.");
+    this.name = "RunConflictError";
+  }
+}
+
+export interface RunManagerDeps {
+  readonly graph: ChatGraph;
+  readonly store: RunStorePort;
+  readonly metrics: MetricsPort;
+  readonly clock: ClockPort;
+  readonly identity: MachineIdentity;
+  readonly logger: LoggerPort;
+}
+
+export interface RunManager {
+  /** Starts a run; throws `RunConflictError` if the thread already has one. */
+  start(threadId: string, input: string): RunSummary;
+  /** Asks a run to stop. False when it is not running. */
+  cancel(runId: string): boolean;
+  /**
+   * Delivers every event after `afterSeq`, stored ones first and then live
+   * ones, in order and without duplicates. Returns how to stop listening.
+   */
+  subscribe(runId: string, afterSeq: number, listener: (event: RunEvent) => void): () => void;
+  /** Resolves when the run has ended; for tests and shutdown. */
+  settled(runId: string): Promise<void>;
+}
+
+function titleFrom(input: string): string {
+  const line = input.trim().split("\n")[0] ?? "";
+  return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : line;
+}
+
+/**
+ * Runs the chat graph for a thread and turns it into the run lifecycle every
+ * client sees: events are stored before they are delivered, so a late
+ * subscriber replays them, and a run always ends with exactly one terminal
+ * event, whatever happened.
+ */
+export function createRunManager(deps: RunManagerDeps): RunManager {
+  const { store, logger } = deps;
+  const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const listeners = new Map<string, Set<(event: RunEvent) => void>>();
+
+  function emit(runId: string, body: RunEventBody): void {
+    const event = store.appendEvent(runId, body);
+    for (const listener of listeners.get(runId) ?? []) {
+      listener(event);
+    }
+  }
+
+  async function execute(run: RunSummary, signal: AbortSignal): Promise<void> {
+    let charts = 0;
+    const runtime: RunRuntime = {
+      runId: run.id,
+      emit: (body) => emit(run.id, body),
+      redactor: createRedactor(deps.identity, store.redactionEntries(run.threadId), (entries) =>
+        store.addRedactionEntries(run.threadId, entries),
+      ),
+      toolContext: {
+        metrics: deps.metrics,
+        clock: deps.clock,
+        nextChartId: () => `${run.id}_chart_${++charts}`,
+      },
+    };
+    try {
+      emit(run.id, { type: "run.started", input: run.input });
+      const state = await deps.graph.invoke(
+        { messages: [new HumanMessage(run.input)] },
+        { configurable: { thread_id: run.threadId, runtime }, signal, recursionLimit: 60 },
+      );
+      store.finishRun(run.id, "finished");
+      emit(run.id, { type: "run.finished", budgetExhausted: state.stop });
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) {
+        store.finishRun(run.id, "cancelled");
+        emit(run.id, { type: "run.cancelled" });
+        return;
+      }
+      const failure = toAgentError(error);
+      logger.error("run failed", { runId: run.id, code: failure.code, cause: String(error) });
+      store.finishRun(run.id, "failed");
+      emit(run.id, { type: "run.failed", code: failure.code, message: failure.message });
+    }
+  }
+
+  return {
+    start(threadId, input) {
+      if (store.activeRun(threadId) !== null) {
+        throw new RunConflictError();
+      }
+      const thread = store.getThread(threadId);
+      if (thread?.title === DEFAULT_THREAD_TITLE) {
+        store.renameThread(threadId, titleFrom(input));
+      }
+      const run = store.createRun(threadId, input);
+      const controller = new AbortController();
+      const done = execute(run, controller.signal)
+        .catch((error) => logger.error("run crashed", { runId: run.id, cause: String(error) }))
+        .finally(() => {
+          active.delete(run.id);
+          listeners.delete(run.id);
+        });
+      active.set(run.id, { controller, done });
+      return run;
+    },
+
+    cancel(runId) {
+      const entry = active.get(runId);
+      entry?.controller.abort();
+      return entry !== undefined;
+    },
+
+    subscribe(runId, afterSeq, listener) {
+      let lastSeq = afterSeq;
+      let replaying = true;
+      const buffered: RunEvent[] = [];
+      const deliver = (event: RunEvent) => {
+        if (event.seq > lastSeq) {
+          lastSeq = event.seq;
+          listener(event);
+        }
+      };
+      // Listen first, so nothing emitted during the replay is lost.
+      const live = (event: RunEvent) => (replaying ? buffered.push(event) : deliver(event));
+      const set = listeners.get(runId) ?? new Set();
+      if (active.has(runId)) {
+        set.add(live);
+        listeners.set(runId, set);
+      }
+      store.eventsAfter(runId, afterSeq).forEach(deliver);
+      buffered.forEach(deliver);
+      replaying = false;
+      return () => set.delete(live);
+    },
+
+    settled: (runId) => active.get(runId)?.done ?? Promise.resolve(),
+  };
+}
+
+/** A thread's exchanges, rebuilt from the stored events of its runs. */
+export function threadHistory(store: RunStorePort, threadId: string): Exchange[] {
+  return store.listRuns(threadId).map((run) => {
+    const exchange: Exchange = { run, answer: null, failure: null, budgetExhausted: null };
+    for (const event of store.eventsAfter(run.id, 0)) {
+      if (event.type === "message.completed") {
+        exchange.answer = event.answer;
+      } else if (event.type === "run.failed") {
+        exchange.failure = { code: event.code, message: event.message };
+      } else if (event.type === "run.finished") {
+        exchange.budgetExhausted = event.budgetExhausted;
+      }
+    }
+    return exchange;
+  });
+}
+
+export { isTerminalEvent };

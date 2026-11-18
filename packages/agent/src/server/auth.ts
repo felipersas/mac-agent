@@ -42,7 +42,7 @@ export function originGuard(allowedOrigins: readonly string[]): MiddlewareHandle
     c.header("Vary", "Origin");
     if (c.req.method === "OPTIONS") {
       c.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID");
-      c.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+      c.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       c.header("Access-Control-Max-Age", "600");
       return c.body(null, 204);
     }

@@ -11,6 +11,8 @@ export const initMessageSchema = z.object({
   type: z.literal("init"),
   token: z.string().min(32),
   allowedOrigins: z.array(z.string()).default([]),
+  /** App data directory: holds `metrics.db` (read-only here), `agent.db` and logs. */
+  dataDir: z.string().min(1),
 });
 
 export const shutdownMessageSchema = z.object({

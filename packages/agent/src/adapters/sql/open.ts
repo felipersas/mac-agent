@@ -1,11 +1,15 @@
 import type { OpenOptions, SqlDriver } from "./driver.ts";
 
-/** Opens SQLite with the driver of the runtime we are executing in. */
-export async function openDatabase(path: string, options: OpenOptions = {}): Promise<SqlDriver> {
+export type DatabaseOpener = (path: string, options?: OpenOptions) => SqlDriver;
+
+/**
+ * The SQLite opener of the runtime we are executing in. Each driver module is
+ * imported only on its own runtime: `node:sqlite` does not exist under Bun,
+ * nor `bun:sqlite` under Node.
+ */
+export async function loadDatabaseOpener(): Promise<DatabaseOpener> {
   if ("Bun" in globalThis) {
-    const { openBunDatabase } = await import("./bun-driver.ts");
-    return openBunDatabase(path, options);
+    return (await import("./bun-driver.ts")).openBunDatabase;
   }
-  const { openNodeDatabase } = await import("./node-driver.ts");
-  return openNodeDatabase(path, options);
+  return (await import("./node-driver.ts")).openNodeDatabase;
 }

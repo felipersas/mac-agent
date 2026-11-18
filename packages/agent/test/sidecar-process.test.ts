@@ -1,4 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { encodeMessage, parseSidecarLine, type SidecarMessage } from "@mac-agent/shared";
@@ -6,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TOKEN = "s".repeat(64);
+const DATA_DIR = mkdtempSync(join(tmpdir(), "sidecar-"));
 
 let child: ChildProcessWithoutNullStreams | undefined;
 
@@ -54,7 +58,9 @@ describe("sidecar process", () => {
   it("binds a loopback port after init and serves authenticated health", async () => {
     const proc = startSidecar();
     const ready = nextMessage(proc, "ready");
-    proc.stdin.write(encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [] }));
+    proc.stdin.write(
+      encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [], dataDir: DATA_DIR }),
+    );
     const message = await ready;
     if (message.type !== "ready") {
       throw new Error("expected ready");
@@ -71,7 +77,9 @@ describe("sidecar process", () => {
   it("does not accept connections on non-loopback interfaces", async () => {
     const proc = startSidecar();
     const ready = nextMessage(proc, "ready");
-    proc.stdin.write(encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [] }));
+    proc.stdin.write(
+      encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [], dataDir: DATA_DIR }),
+    );
     const message = await ready;
     if (message.type !== "ready") {
       throw new Error("expected ready");
@@ -93,14 +101,18 @@ describe("sidecar process", () => {
   it("emits heartbeats after ready", async () => {
     const proc = startSidecar();
     const heartbeat = nextMessage(proc, "heartbeat");
-    proc.stdin.write(encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [] }));
+    proc.stdin.write(
+      encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [], dataDir: DATA_DIR }),
+    );
     expect((await heartbeat).type).toBe("heartbeat");
   });
 
   it("exits when stdin closes", async () => {
     const proc = startSidecar();
     const ready = nextMessage(proc, "ready");
-    proc.stdin.write(encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [] }));
+    proc.stdin.write(
+      encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [], dataDir: DATA_DIR }),
+    );
     await ready;
     const exit = exited(proc, 5000);
     proc.stdin.end();
@@ -110,7 +122,9 @@ describe("sidecar process", () => {
   it("exits on a shutdown message", async () => {
     const proc = startSidecar();
     const ready = nextMessage(proc, "ready");
-    proc.stdin.write(encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [] }));
+    proc.stdin.write(
+      encodeMessage({ type: "init", token: TOKEN, allowedOrigins: [], dataDir: DATA_DIR }),
+    );
     await ready;
     const exit = exited(proc, 5000);
     proc.stdin.write(encodeMessage({ type: "shutdown" }));

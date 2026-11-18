@@ -50,6 +50,13 @@ export interface SystemPort {
   identity(): MachineIdentity;
 }
 
+/** Structured local diagnostics. Never receives secrets or model payloads. */
+export interface LoggerPort {
+  info(message: string, fields?: Record<string, unknown>): void;
+  warn(message: string, fields?: Record<string, unknown>): void;
+  error(message: string, fields?: Record<string, unknown>): void;
+}
+
 export interface ClockPort {
   now(): number;
   /** IANA name of the user's time zone. */

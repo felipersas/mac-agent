@@ -1,0 +1,77 @@
+import type { ProviderStatus } from "@mac-agent/shared";
+import { unusableReason } from "./adapters/langchain-model.ts";
+import type { SqlDriver } from "./adapters/sql/driver.ts";
+import { SqliteCheckpointer } from "./adapters/sqlite-checkpointer.ts";
+import { createSqliteRunStore } from "./adapters/sqlite-run-store.ts";
+import { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
+import type { MachineIdentity } from "./domain/metrics.ts";
+import { createChatGraph } from "./graphs/chat/graph.ts";
+import type { ClockPort, LoggerPort, MetricsPort, ModelPort } from "./ports/index.ts";
+import type { AgentServices } from "./server/agent-routes.ts";
+import { testProvider } from "./server/provider-test.ts";
+import { createRunManager } from "./server/run-manager.ts";
+import { INSPECTION_TOOLS } from "./tools/index.ts";
+
+/** Event and model-call payloads older than this are dropped. */
+const PAYLOAD_RETENTION_MS = 30 * 86_400_000;
+
+export interface AgentDeps {
+  /** `agent.db`, owned by the sidecar. */
+  readonly db: SqlDriver;
+  readonly metrics: MetricsPort;
+  readonly clock: ClockPort;
+  readonly identity: MachineIdentity;
+  readonly logger: LoggerPort;
+  /** Builds the model port once the run store (provider settings) exists. */
+  readonly models: (store: AgentServices["store"]) => ModelPort;
+  /** The in-memory API key of a provider. */
+  readonly secret: (provider: string) => string | undefined;
+  readonly limits?: BudgetLimits;
+}
+
+/**
+ * Wires the agent from its ports: the single place that knows which adapter
+ * fills which port. `main.ts` passes the real ones; tests pass fakes.
+ */
+export function createAgent(deps: AgentDeps): AgentServices {
+  const store = createSqliteRunStore(deps.db, deps.clock);
+  const interrupted = store.failInterruptedRuns();
+  if (interrupted > 0) {
+    deps.logger.warn("marked interrupted runs as failed", { count: interrupted });
+  }
+  store.expire(deps.clock.now() - PAYLOAD_RETENTION_MS);
+
+  const checkpointer = new SqliteCheckpointer(deps.db);
+  const graph = createChatGraph({
+    models: deps.models(store),
+    store,
+    clock: deps.clock,
+    tools: INSPECTION_TOOLS,
+    limits: deps.limits ?? DEFAULT_BUDGET,
+    checkpointer,
+  });
+  const runs = createRunManager({
+    graph,
+    store,
+    metrics: deps.metrics,
+    clock: deps.clock,
+    identity: deps.identity,
+    logger: deps.logger,
+  });
+
+  return {
+    store,
+    runs,
+    clock: deps.clock,
+    providerStatus(): ProviderStatus {
+      const settings = store.getProviderSettings();
+      const reason = unusableReason(
+        settings,
+        settings === null ? undefined : deps.secret(settings.provider),
+      );
+      return { settings, usable: reason === null, reason };
+    },
+    testProvider: (settings) => testProvider(settings, deps.secret(settings.provider)),
+    forgetThread: (threadId) => checkpointer.deleteThread(threadId),
+  };
+}
