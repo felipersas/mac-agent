@@ -1,0 +1,11 @@
+id: new-login-item
+seed: 107
+history: { days: 3, profile: developer-laptop }
+faults:
+  - type: new_login_item
+    label: com.acme.updater
+    start: "day2 12:00"
+question: "Did anything change on my Mac recently that could slow it down?"
+expect:
+  culprit: ["com.acme.updater"]
+  must_mention: ["login"]

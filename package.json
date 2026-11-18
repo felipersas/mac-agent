@@ -11,7 +11,8 @@
     "test": "pnpm -r test",
     "lint": "biome check . && node scripts/check-raw-hex.ts",
     "format": "biome check --write .",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install",
+    "eval": "pnpm --filter @mac-agent/evals eval"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

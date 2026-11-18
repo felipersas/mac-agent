@@ -1,0 +1,6 @@
+id: healthy-quiet
+seed: 109
+history: { days: 3, profile: developer-laptop }
+question: "Why did my Mac get slow this afternoon?"
+expect:
+  healthy: true

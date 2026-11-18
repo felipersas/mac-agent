@@ -1,0 +1,19 @@
+id: runaway-cpu-distractor
+seed: 102
+history: { days: 3, profile: developer-laptop }
+faults:
+  - type: runaway_cpu
+    app: Acme Build
+    start: "day2 15:00"
+    duration: 2h
+    cpu: 400
+distractors:
+  - type: heavy_but_expected
+    app: Docker Desktop
+    cpu: 120
+question: "Why did my Mac get slow yesterday afternoon?"
+expect:
+  culprit: ["Acme Build"]
+  window: { start: "day2 15:00", end: "day2 17:00", min_overlap: 0.5 }
+  must_mention: ["CPU"]
+  must_not_blame: ["Docker Desktop"]

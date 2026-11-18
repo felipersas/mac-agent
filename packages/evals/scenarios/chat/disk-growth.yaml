@@ -1,0 +1,11 @@
+id: disk-growth
+seed: 108
+history: { days: 3, profile: developer-laptop }
+faults:
+  - type: disk_growth
+    path: /Users/felipe/Library/Acme Cache
+    growth_gb: 12
+question: "Why is my disk filling up so fast?"
+expect:
+  culprit: ["Acme Cache"]
+  must_mention: ["GB"]

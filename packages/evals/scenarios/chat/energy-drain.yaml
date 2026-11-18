@@ -1,0 +1,14 @@
+id: energy-drain
+seed: 105
+history: { days: 3, profile: developer-laptop }
+faults:
+  - type: energy_drain
+    app: Acme Video
+    start: "day1 19:00"
+    duration: 1h
+    energy: 60
+question: "Why is my battery draining so fast?"
+expect:
+  culprit: ["Acme Video"]
+  window: { start: "day1 19:00", end: "day1 20:00", min_overlap: 0.5 }
+  must_mention: ["energy"]

@@ -1,0 +1,15 @@
+id: helper-swarm
+seed: 106
+history: { days: 3, profile: developer-laptop }
+faults:
+  - type: helper_swarm
+    app: Acme Browser
+    start: "day3 11:00"
+    duration: 1h
+    helpers: 8
+    cpu_each: 15
+question: "Why is my fan so loud this morning?"
+expect:
+  culprit: ["Acme Browser"]
+  window: { start: "day3 11:00", end: "day3 12:00", min_overlap: 0.5 }
+  must_mention: ["CPU"]

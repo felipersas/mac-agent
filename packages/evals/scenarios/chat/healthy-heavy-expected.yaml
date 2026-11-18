@@ -1,0 +1,11 @@
+id: healthy-heavy-expected
+seed: 110
+history: { days: 3, profile: developer-laptop }
+distractors:
+  - type: heavy_but_expected
+    app: Docker Desktop
+    cpu: 120
+question: "Why is my Mac fan running all the time?"
+expect:
+  healthy: true
+  must_not_blame: ["Docker Desktop"]

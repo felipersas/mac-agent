@@ -1,0 +1,14 @@
+id: memory-leak-obvious
+seed: 103
+history: { days: 3, profile: developer-laptop }
+faults:
+  - type: memory_leak
+    app: Acme Chat
+    start: "day2 13:00"
+    duration: 3h
+    rate_mb_per_min: 25
+question: "Why is my Mac getting sluggish today?"
+expect:
+  culprit: ["Acme Chat"]
+  window: { start: "day2 13:00", end: "day2 16:00", min_overlap: 0.5 }
+  must_mention: ["memory"]
