@@ -9,7 +9,6 @@ import { openNodeDatabase } from "../src/adapters/sql/node-driver.ts";
 import { createSqliteReportStore } from "../src/adapters/sqlite-report-store.ts";
 import { AgentError } from "../src/domain/errors.ts";
 import { collectFacts, previousRange } from "../src/domain/reports/facts.ts";
-import { generateReport } from "../src/domain/reports/generate.ts";
 import {
   checkNarrative,
   formatFact,
@@ -18,12 +17,19 @@ import {
 } from "../src/domain/reports/narrative.ts";
 import { createReportScheduler, nextOccurrence } from "../src/domain/reports/schedule.ts";
 import { DAY_MS, HOUR_MS } from "../src/domain/resolution.ts";
+import { createReportGraph, generateReport as runReport } from "../src/graphs/report/graph.ts";
 import type { ModelPort } from "../src/ports/index.ts";
 import { GB, NOW, SCENARIO, TZ } from "./scenario.ts";
 
 const metrics = createFakeMetrics(buildHistory(SCENARIO));
 const DAY = { fromMs: NOW - DAY_MS, toMs: NOW };
 const fact = (facts: readonly Fact[], id: string) => facts.find((item) => item.id === id);
+
+const generateReport = (
+  deps: Parameters<typeof createReportGraph>[0],
+  range: { fromMs: number; toMs: number },
+  kind: "manual" | "weekly",
+) => runReport(createReportGraph(deps), range, kind);
 
 const deps = (script: readonly ScriptStep[], models?: ModelPort) => ({
   metrics,

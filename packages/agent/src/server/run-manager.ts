@@ -4,8 +4,12 @@ import { isTerminalEvent } from "@mac-agent/shared";
 import { isAbortError, toAgentError } from "../domain/errors.ts";
 import type { MachineIdentity } from "../domain/metrics.ts";
 import { createRedactor } from "../domain/redaction.ts";
-import type { ChatGraph, RunRuntime } from "../graphs/chat/graph.ts";
-import type { InvestigationGraph } from "../graphs/investigation/graph.ts";
+import { CHAT_STREAM, type ChatGraph } from "../graphs/chat/graph.ts";
+import type { ChatStateType } from "../graphs/chat/state.ts";
+import { INVESTIGATION_STREAM, type InvestigationGraph } from "../graphs/investigation/graph.ts";
+import type { InvestigationStateType } from "../graphs/investigation/state.ts";
+import { createEvidenceIds, type RunContext } from "../graphs/runtime/context.ts";
+import { streamRun } from "../graphs/runtime/run-stream.ts";
 import type {
   AnomalyStorePort,
   BranchedEvent,
@@ -74,41 +78,36 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
   }
 
   async function execute(run: RunSummary, signal: AbortSignal): Promise<void> {
-    let charts = 0;
-    const runtime: RunRuntime = {
-      runId: run.id,
-      emit: (body) => emit(run.id, body),
-      redactor: createRedactor(deps.identity, store.redactionEntries(run.threadId), (entries) =>
-        store.addRedactionEntries(run.threadId, entries),
-      ),
-      toolContext: {
-        metrics: deps.metrics,
-        anomalies: deps.anomalies,
-        clock: deps.clock,
-        nextChartId: () => `${run.id}_chart_${++charts}`,
-      },
-    };
     const thread = { configurable: { thread_id: run.threadId } };
+    const emitEvent = (body: BranchedEvent) => emit(run.id, body);
     try {
-      emit(run.id, { type: "run.started", input: run.input });
+      emitEvent({ type: "run.started", input: run.input });
+      // Evidence ids keep counting from where the conversation left off.
+      const before = (await deps.graph.getState(thread)).values.evidenceCount ?? 0;
+      const context: RunContext = {
+        runId: run.id,
+        redactor: createRedactor(deps.identity, store.redactionEntries(run.threadId), (entries) =>
+          store.addRedactionEntries(run.threadId, entries),
+        ),
+        tools: {
+          metrics: deps.metrics,
+          anomalies: deps.anomalies,
+          clock: deps.clock,
+          nextChartId: (() => {
+            let charts = 0;
+            return () => `${run.id}_chart_${++charts}`;
+          })(),
+        },
+        evidence: createEvidenceIds(before),
+      };
+      const stream = { context, clock: deps.clock, emit: emitEvent, signal, store };
+
       let budgetExhausted: Exchange["budgetExhausted"] = null;
       if (run.mode === "investigate") {
-        // Evidence ids keep counting from where the conversation left off.
-        const before = (await deps.graph.getState(thread)).values.evidenceCount ?? 0;
-        let evidence = before;
-        const state = await deps.investigation.invoke(
+        const state = await streamRun<InvestigationStateType>(
+          deps.investigation,
           { question: run.input },
-          {
-            configurable: {
-              runtime: {
-                ...runtime,
-                nextEvidenceId: () => `ev_${++evidence}`,
-                evidenceCount: () => evidence,
-              },
-            },
-            signal,
-            recursionLimit: 60,
-          },
+          { ...stream, profile: INVESTIGATION_STREAM },
         );
         // The conversation remembers the question and the conclusion, so a
         // follow-up in chat can refer to them.
@@ -121,29 +120,30 @@ export function createRunManager(deps: RunManagerDeps): RunManager {
                 state.conclusion?.summary ?? "The investigation reached no conclusion.",
               ),
             ],
-            evidenceCount: evidence,
+            evidenceCount: context.evidence.count(),
           },
           "finalize",
         );
       } else {
-        const state = await deps.graph.invoke(
+        const state = await streamRun<ChatStateType>(
+          deps.graph,
           { messages: [new HumanMessage(run.input)] },
-          { configurable: { ...thread.configurable, runtime }, signal, recursionLimit: 60 },
+          { ...stream, profile: CHAT_STREAM, threadId: run.threadId },
         );
         budgetExhausted = state.stop;
       }
       store.finishRun(run.id, "finished");
-      emit(run.id, { type: "run.finished", budgetExhausted });
+      emitEvent({ type: "run.finished", budgetExhausted });
     } catch (error) {
       if (signal.aborted || isAbortError(error)) {
         store.finishRun(run.id, "cancelled");
-        emit(run.id, { type: "run.cancelled" });
+        emitEvent({ type: "run.cancelled" });
         return;
       }
       const failure = toAgentError(error);
       logger.error("run failed", { runId: run.id, code: failure.code, cause: String(error) });
       store.finishRun(run.id, "failed");
-      emit(run.id, { type: "run.failed", code: failure.code, message: failure.message });
+      emitEvent({ type: "run.failed", code: failure.code, message: failure.message });
     }
   }
 

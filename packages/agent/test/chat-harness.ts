@@ -10,7 +10,10 @@ import { SqliteCheckpointer } from "../src/adapters/sqlite-checkpointer.ts";
 import { createSqliteRunStore } from "../src/adapters/sqlite-run-store.ts";
 import { type BudgetLimits, DEFAULT_BUDGET } from "../src/domain/budget.ts";
 import { createRedactor } from "../src/domain/redaction.ts";
-import { createChatGraph } from "../src/graphs/chat/graph.ts";
+import { CHAT_STREAM, createChatGraph } from "../src/graphs/chat/graph.ts";
+import type { ChatStateType } from "../src/graphs/chat/state.ts";
+import { createEvidenceIds } from "../src/graphs/runtime/context.ts";
+import { streamRun } from "../src/graphs/runtime/run-stream.ts";
 import { INSPECTION_TOOLS } from "../src/tools/index.ts";
 import { SCENARIO, TZ } from "./scenario.ts";
 
@@ -32,7 +35,6 @@ export function chatHarness(options: HarnessOptions) {
   const metrics = createFakeMetrics(buildHistory(spec));
   const graph = createChatGraph({
     models,
-    store,
     clock,
     tools: INSPECTION_TOOLS,
     limits: { ...DEFAULT_BUDGET, ...options.limits },
@@ -43,21 +45,25 @@ export function chatHarness(options: HarnessOptions) {
     const run = store.createRun(threadId, input);
     const events: RunEventBody[] = [];
     let charts = 0;
-    const redactor = createRedactor(FAKE_IDENTITY, store.redactionEntries(threadId), (entries) =>
-      store.addRedactionEntries(threadId, entries),
-    );
-    const state = await graph.invoke(
+    const before =
+      (await graph.getState({ configurable: { thread_id: threadId } })).values.evidenceCount ?? 0;
+    const state = await streamRun<ChatStateType>(
+      graph,
       { messages: [new HumanMessage(input)] },
       {
-        configurable: {
-          thread_id: threadId,
-          runtime: {
-            runId: run.id,
-            emit: (event: RunEventBody) => events.push(event),
-            redactor,
-            toolContext: { metrics, clock, nextChartId: () => `chart_${++charts}` },
-          },
+        context: {
+          runId: run.id,
+          redactor: createRedactor(FAKE_IDENTITY, store.redactionEntries(threadId), (entries) =>
+            store.addRedactionEntries(threadId, entries),
+          ),
+          tools: { metrics, clock, nextChartId: () => `chart_${++charts}` },
+          evidence: createEvidenceIds(before),
         },
+        profile: CHAT_STREAM,
+        clock,
+        emit: (event) => events.push(event),
+        threadId,
+        store,
         ...(signal === undefined ? {} : { signal }),
       },
     );

@@ -7,7 +7,7 @@ import { createScriptedModelPort, type ScriptStep } from "../src/adapters/fakes/
 import { silentLogger } from "../src/adapters/file-logger.ts";
 import { openNodeDatabase } from "../src/adapters/sql/node-driver.ts";
 import { createAgent } from "../src/agent.ts";
-import { mergeFindings } from "../src/graphs/investigation/graph.ts";
+import { mergeFindings } from "../src/graphs/investigation/state.ts";
 import { SCENARIO, TZ } from "./scenario.ts";
 
 const QUESTION = "Why was my Mac slow yesterday at 3pm?";

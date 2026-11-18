@@ -22,7 +22,11 @@ export { type Candidate, detectAnomalies } from "./domain/anomalies/detectors.ts
 export { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
 export type { DiskUsage, Gap, LoginItem, MachineIdentity } from "./domain/metrics.ts";
 export { createRedactor } from "./domain/redaction.ts";
-export { type ChatGraph, createChatGraph, type RunRuntime, textOf } from "./graphs/chat/graph.ts";
+export { CHAT_STREAM, type ChatGraph, createChatGraph } from "./graphs/chat/graph.ts";
+export type { ChatStateType } from "./graphs/chat/state.ts";
+export { createEvidenceIds, type RunContext } from "./graphs/runtime/context.ts";
+export { streamRun } from "./graphs/runtime/run-stream.ts";
+export { textOf } from "./llm/messages.ts";
 export type { ClockPort, MetricsPort, ModelPort, ResolvedModel } from "./ports/index.ts";
 export { INSPECTION_TOOLS } from "./tools/index.ts";
 export { AGENT_VERSION } from "./version.ts";

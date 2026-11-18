@@ -5,16 +5,14 @@ import {
   type ProviderSettings,
   type ProviderTestResult,
 } from "@mac-agent/shared";
+import { z } from "zod";
 import { buildChatModel, unusableReason } from "../adapters/langchain-model.ts";
 import { toAgentError } from "../domain/errors.ts";
 
 const PING_TOOL = {
-  type: "function" as const,
-  function: {
-    name: "ping",
-    description: "Reports that the connection works. Call it once.",
-    parameters: { type: "object", properties: {}, additionalProperties: false },
-  },
+  name: "ping",
+  description: "Reports that the connection works. Call it once.",
+  schema: z.object({}),
 };
 
 const TIMEOUT_MS = 30_000;

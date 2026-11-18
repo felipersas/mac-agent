@@ -21,24 +21,27 @@ flowchart LR
 
 ## Agent package (`packages/agent`)
 
-Hexagonal: graphs and tools depend on ports; adapters implement them (ADR 0004).
+Hexagonal: graphs and tools depend on ports; adapters implement them (ADR 0004). The
+LangChain and LangGraph code follows one set of conventions (ADR 0007); the package's own
+`README.md` is the guided tour.
 
 ```
 src/
-  domain/      types, budgets, time ranges, redaction, citations, pricing (pure)
+  domain/      pure logic: budgets, time ranges, redaction, citations, detectors, report rules
   ports/       the interfaces below
-  tools/       read-only inspection tools: zod input, description, handler(ports)
-  graphs/chat/ the chat StateGraph
+  adapters/    sqlite-*, langchain-model, macos-system, file-logger, sql/, fakes/
+  tools/       framework-free tools, one file per tool under inspection/
   prompts/     versioned system prompts
-  adapters/    sqlite-metrics, sqlite-run-store, sqlite-checkpointer, langchain-model,
-               macos-system, file-logger, sql/ (node:sqlite and bun:sqlite), fakes/
+  llm/         calling a chat model: callModel, structuredOutput, RunRecorder
+  graphs/      chat/, investigation/, report/ and the runtime/ they share
   server/      hono routes, run manager, SSE, auth
   agent.ts     wires ports into the run API (used by main.ts and by tests)
   main.ts      composition root: the only file that picks real adapters
 ```
 
-A lint rule (`noRestrictedImports`) forbids `node:fs`, `node:child_process` and the SQLite
-drivers outside `adapters/` and `main.ts`.
+Dependencies point one way (`domain <- tools <- llm <- graphs <- server`), and
+`test/architecture.test.ts` fails when an import breaks that. A lint rule also forbids
+`node:fs`, `node:child_process` and the SQLite drivers outside `adapters/` and `main.ts`.
 
 ### Ports
 
@@ -75,8 +78,8 @@ stateDiagram-v2
 | `tools`    | Runs each call through the ports, redacts the result, wraps it as data, assigns `ev_N`.    |
 | `finalize` | Restores placeholders, links citations, flags uncited figures, attaches chart specs.       |
 
-State: the messages reducer plus `used` (budget), `stop`, `charts`, `answer`,
-`evidenceCount`. Budgets (8 model calls, 12 tool calls, 60k tokens) end the loop with a
+State (`graphs/chat/state.ts`): `messages` plus `used` (budget), `stop`, `charts`,
+`answer`, `evidenceCount`. Budgets (8 model calls, 12 tool calls, 60k tokens) end the loop with a
 partial answer. Cancellation is an `AbortSignal` in the graph config. Persistence is our
 own `BaseCheckpointSaver` on `SqlDriver` (ADR 0003).
 

@@ -8,10 +8,10 @@ import { createSqliteRunStore } from "./adapters/sqlite-run-store.ts";
 import { createAnomalyMonitor } from "./domain/anomalies/monitor.ts";
 import { type BudgetLimits, DEFAULT_BUDGET } from "./domain/budget.ts";
 import type { MachineIdentity } from "./domain/metrics.ts";
-import { generateReport } from "./domain/reports/generate.ts";
 import { createReportScheduler } from "./domain/reports/schedule.ts";
 import { createChatGraph } from "./graphs/chat/graph.ts";
 import { createInvestigationGraph } from "./graphs/investigation/graph.ts";
+import { createReportGraph, generateReport } from "./graphs/report/graph.ts";
 import type { ClockPort, LoggerPort, MetricsPort, ModelPort } from "./ports/index.ts";
 import type { AgentServices } from "./server/agent-routes.ts";
 import { testProvider } from "./server/provider-test.ts";
@@ -51,13 +51,11 @@ export function createAgent(deps: AgentDeps): AgentServices {
   const models = deps.models(store);
   const investigation = createInvestigationGraph({
     models,
-    store,
     clock: deps.clock,
     tools: INSPECTION_TOOLS,
   });
   const graph = createChatGraph({
     models,
-    store,
     clock: deps.clock,
     tools: INSPECTION_TOOLS,
     limits: deps.limits ?? DEFAULT_BUDGET,
@@ -71,12 +69,17 @@ export function createAgent(deps: AgentDeps): AgentServices {
     logger: deps.logger,
   });
   const reports = createSqliteReportStore(deps.db);
-  const reportDeps = { metrics: deps.metrics, anomalies, models, clock: deps.clock };
+  const reportGraph = createReportGraph({
+    metrics: deps.metrics,
+    anomalies,
+    models,
+    clock: deps.clock,
+  });
   const scheduler = createReportScheduler({
     store: reports,
     clock: deps.clock,
     logger: deps.logger,
-    generate: (range) => generateReport(reportDeps, range, "weekly"),
+    generate: (range) => generateReport(reportGraph, range, "weekly"),
   });
   const runs = createRunManager({
     graph,
@@ -95,7 +98,7 @@ export function createAgent(deps: AgentDeps): AgentServices {
     anomalies,
     reports,
     generateReport: async (range) => {
-      const report = await generateReport(reportDeps, range, "manual");
+      const report = await generateReport(reportGraph, range, "manual");
       reports.save(report);
       return report;
     },

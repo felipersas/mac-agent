@@ -63,10 +63,7 @@ export class ScriptedChatModel extends BaseChatModel {
   override bindTools(tools: readonly unknown[]): this {
     const bound = new ScriptedChatModel([]) as this;
     Object.assign(bound, { script: this.script, calls: this.calls });
-    bound.tools = tools.map((tool) => {
-      const definition = tool as { name?: unknown; function?: { name?: unknown } };
-      return String(definition.name ?? definition.function?.name ?? "unknown");
-    });
+    bound.tools = tools.map((tool) => String((tool as { name?: unknown }).name ?? "unknown"));
     return bound;
   }
 

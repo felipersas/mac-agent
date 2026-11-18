@@ -2,8 +2,11 @@ import { HumanMessage } from "@langchain/core/messages";
 import { MemorySaver } from "@langchain/langgraph";
 import {
   buildHistory,
+  CHAT_STREAM,
+  type ChatStateType,
   type ClockPort,
   createChatGraph,
+  createEvidenceIds,
   createFakeClock,
   createFakeMetrics,
   createRedactor,
@@ -12,6 +15,7 @@ import {
   INSPECTION_TOOLS,
   type MetricsPort,
   type ModelPort,
+  streamRun,
 } from "@mac-agent/agent/eval-kit";
 import type { Answer, RunEventBody } from "@mac-agent/shared";
 import { generateHistory } from "./generator.ts";
@@ -90,24 +94,26 @@ export const chatGraph: GraphUnderTest = async ({ question, metrics, clock, mode
   try {
     const graph = createChatGraph({
       models,
-      store: EVAL_STORE,
       clock,
       tools: INSPECTION_TOOLS,
       limits: DEFAULT_BUDGET,
       checkpointer: new MemorySaver(),
     });
-    const state = await graph.invoke(
+    const state = await streamRun<ChatStateType>(
+      graph,
       { messages: [new HumanMessage(question)] },
       {
-        configurable: {
-          thread_id: "eval-run",
-          runtime: {
-            runId: "eval-run",
-            emit: (event: RunEventBody) => events.push(event),
-            redactor: createRedactor(FAKE_IDENTITY),
-            toolContext: { metrics, clock, nextChartId: () => `chart_${++charts}` },
-          },
+        context: {
+          runId: "eval-run",
+          redactor: createRedactor(FAKE_IDENTITY),
+          tools: { metrics, clock, nextChartId: () => `chart_${++charts}` },
+          evidence: createEvidenceIds(),
         },
+        profile: CHAT_STREAM,
+        clock,
+        emit: (event) => events.push(event),
+        threadId: "eval-run",
+        store: EVAL_STORE,
       },
     );
     return {
