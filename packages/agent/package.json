@@ -1,0 +1,27 @@
+{
+  "name": "@mac-agent/agent",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "node src/main.ts",
+    "build:sidecar": "sh scripts/build-sidecar.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.9",
+    "@mac-agent/shared": "workspace:*",
+    "hono": "^4.13.19",
+    "zod": "^4.6.7"
+  }
+}

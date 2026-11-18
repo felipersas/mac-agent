@@ -1,0 +1,24 @@
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: "*.{ts,tsx,js,json,jsonc,css}"
+      run: pnpm biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+    typecheck:
+      glob: "*.{ts,tsx}"
+      run: pnpm -r typecheck
+    rustfmt:
+      glob: "*.rs"
+      root: apps/desktop/src-tauri/
+      run: cargo fmt --check
+    clippy:
+      glob: "*.rs"
+      root: apps/desktop/src-tauri/
+      run: cargo clippy --all-targets -- -D warnings
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: >
+        grep -qE '^(feat|fix|docs|refactor|test|chore|ci|build|perf|style|revert)(\([a-z0-9-]+\))?!?: .+' {1}
+        || (echo 'Commit message must follow Conventional Commits, e.g. "feat(agent): add health route"' && exit 1)
